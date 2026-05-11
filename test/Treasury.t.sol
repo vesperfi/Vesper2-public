@@ -1,0 +1,842 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import {Test} from "forge-std/Test.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {Treasury} from "src/Treasury.sol";
+import {PeggedToken} from "src/PeggedToken.sol";
+import {MockERC20} from "test/mocks/MockERC20.sol";
+import {MockYieldVault} from "test/mocks/MockYieldVault.sol";
+import {MockChainlinkOracle} from "test/mocks/MockChainlinkOracle.sol";
+import {MockSwapper} from "test/mocks/MockSwapper.sol";
+
+contract TreasuryTest is Test {
+    using Math for uint256;
+
+    Treasury treasury;
+    PeggedToken VesperUSD;
+    MockERC20 token;
+    MockYieldVault mockVault;
+    MockChainlinkOracle mockOracle;
+    address owner;
+    address keeper = makeAddr("keeper");
+    address maintainer = makeAddr("maintainer");
+    address gateway = makeAddr("gateway");
+    address alice = makeAddr("alice");
+
+    uint256 constant TOKEN_UNIT = 1e6; // 6 decimals
+    uint256 constant VAULT_UNIT = 1e18; // 18 decimals
+
+    bytes32 keeperRole;
+    bytes32 ummRole;
+    bytes32 defaultAdminRole;
+
+    bytes4 constant UNAUTHORIZED_ACCOUNT_SELECTOR =
+        bytes4(keccak256("AccessControlUnauthorizedAccount(address,bytes32)"));
+
+    function setUp() public {
+        owner = address(this);
+        VesperUSD = new PeggedToken("VesperUSD", "VesperUSD", owner);
+        treasury = new Treasury(address(VesperUSD), owner);
+        VesperUSD.updateTreasury(address(treasury));
+        VesperUSD.updateGateway(gateway);
+        // Mock the amoSupply() call to return 0
+        vm.mockCall(gateway, abi.encodeWithSignature("amoSupply()"), abi.encode(0));
+
+        token = new MockERC20();
+        mockVault = new MockYieldVault(address(token));
+        mockOracle = new MockChainlinkOracle(1e8); // $1
+        // Add token to whitelist
+        treasury.addToWhitelist(address(token), address(mockVault), address(mockOracle), 1 hours);
+        keeperRole = treasury.KEEPER_ROLE();
+        ummRole = treasury.UMM_ROLE();
+        defaultAdminRole = treasury.DEFAULT_ADMIN_ROLE();
+        treasury.grantRole(treasury.MAINTAINER_ROLE(), maintainer);
+    }
+
+    // --- addToWhitelist ---
+    function test_addToWhitelist_success() public {
+        MockERC20 _token2 = new MockERC20();
+        MockYieldVault _vault2 = new MockYieldVault(address(_token2));
+        MockChainlinkOracle _oracle2 = new MockChainlinkOracle(1e8);
+        treasury.addToWhitelist(address(_token2), address(_vault2), address(_oracle2), 1 hours);
+        assertTrue(treasury.isWhitelistedToken(address(_token2)));
+    }
+
+    function test_addToWhitelist_revertOnZeroAddress() public {
+        vm.expectRevert(Treasury.AddressIsZero.selector);
+        treasury.addToWhitelist(address(0), address(mockVault), address(mockOracle), 1 hours);
+    }
+
+    function test_addToWhitelist_revertOnStalePeriodZero() public {
+        vm.expectRevert(Treasury.InvalidStalePeriod.selector);
+        treasury.addToWhitelist(address(token), address(mockVault), address(mockOracle), 0);
+    }
+
+    function test_addToWhitelist_revertOnAssetMismatch() public {
+        MockERC20 _fakeToken = new MockERC20();
+        vm.expectRevert(Treasury.AssetMismatch.selector);
+        treasury.addToWhitelist(address(_fakeToken), address(mockVault), address(mockOracle), 1 hours);
+    }
+
+    function test_addToWhitelist_revertOnInvalidTokenDecimals() public {
+        MockERC20 _mockToken = new MockERC20();
+        _mockToken.setDecimals(24);
+        vm.expectRevert(abi.encodeWithSignature("InvalidTokenDecimals(uint8)", 24));
+        treasury.addToWhitelist(address(_mockToken), address(mockVault), address(mockOracle), 1 hours);
+    }
+
+    function test_addToWhitelist_revertIfAlreadyWhitelisted() public {
+        vm.expectRevert(Treasury.AddToListFailed.selector);
+        treasury.addToWhitelist(address(token), address(mockVault), address(mockOracle), 1 hours);
+    }
+
+    function test_addToWhitelist_revertIfNotDefaultAdmin() public {
+        MockERC20 _token2 = new MockERC20();
+        MockYieldVault _vault2 = new MockYieldVault(address(_token2));
+        MockChainlinkOracle _oracle2 = new MockChainlinkOracle(1e8);
+        vm.expectRevert(abi.encodeWithSelector(UNAUTHORIZED_ACCOUNT_SELECTOR, alice, defaultAdminRole));
+        vm.prank(alice);
+        treasury.addToWhitelist(address(_token2), address(_vault2), address(_oracle2), 1 hours);
+    }
+
+    /// @notice Audit S4: Whitelist should be bounded to MAX_WHITELISTED_TOKENS.
+    function test_addToWhitelist_revertIfMaxWhitelistedTokensReached() public {
+        uint256 _max = treasury.MAX_WHITELISTED_TOKENS();
+        // setUp already whitelisted 1 token, so add (_max - 1) more to reach the cap
+        for (uint256 i = 1; i < _max; i++) {
+            MockERC20 _t = new MockERC20();
+            MockYieldVault _v = new MockYieldVault(address(_t));
+            MockChainlinkOracle _o = new MockChainlinkOracle(1e8);
+            treasury.addToWhitelist(address(_t), address(_v), address(_o), 1 hours);
+        }
+        // Now at the cap — the next add should revert
+        MockERC20 _extra = new MockERC20();
+        MockYieldVault _extraVault = new MockYieldVault(address(_extra));
+        MockChainlinkOracle _extraOracle = new MockChainlinkOracle(1e8);
+        vm.expectRevert(Treasury.MaxWhitelistedTokensReached.selector);
+        treasury.addToWhitelist(address(_extra), address(_extraVault), address(_extraOracle), 1 hours);
+    }
+
+    // --- removeFromWhitelist ---
+    function test_removeFromWhitelist_success() public {
+        treasury.removeFromWhitelist(address(token));
+        assertFalse(treasury.isWhitelistedToken(address(token)));
+    }
+
+    function test_removeFromWhitelist_revertIfNotWhitelisted() public {
+        MockERC20 _token2 = new MockERC20();
+        vm.expectRevert(Treasury.RemoveFromListFailed.selector);
+        treasury.removeFromWhitelist(address(_token2));
+    }
+
+    function test_removeFromWhitelist_revertIfBalanceIsNotZero() public {
+        uint256 _tokenAmount = 10 * TOKEN_UNIT;
+        deal(address(token), address(treasury), _tokenAmount);
+        vm.prank(gateway);
+        treasury.deposit(address(token), _tokenAmount);
+        assertTrue(mockVault.balanceOf(address(treasury)) > 0);
+        vm.expectRevert(Treasury.BalanceShouldBeZero.selector);
+        treasury.removeFromWhitelist(address(token));
+    }
+
+    function test_removeFromWhitelist_revertIfNotDefaultAdmin() public {
+        vm.expectRevert(abi.encodeWithSelector(UNAUTHORIZED_ACCOUNT_SELECTOR, alice, defaultAdminRole));
+        vm.prank(alice);
+        treasury.removeFromWhitelist(address(token));
+    }
+
+    // --- migrate ---
+    function test_migrate_success() public {
+        Treasury _newTreasury = new Treasury(address(VesperUSD), owner);
+        uint256 _tokenAmount = 100 * TOKEN_UNIT; // 100 tokens
+        uint256 _vaultShares = 50 * VAULT_UNIT; // 50 shares
+        deal(address(token), address(treasury), _tokenAmount);
+        deal(address(mockVault), address(treasury), _vaultShares);
+        // Update PeggedToken treasury pointer to new treasury before migrating
+        VesperUSD.updateTreasury(address(_newTreasury));
+        // Migrate
+        treasury.migrate(address(_newTreasury));
+        assertEq(token.balanceOf(address(_newTreasury)), _tokenAmount);
+        assertEq(mockVault.balanceOf(address(_newTreasury)), _vaultShares);
+    }
+
+    function test_migrate_revertOnZeroAddress() public {
+        vm.expectRevert(Treasury.AddressIsZero.selector);
+        treasury.migrate(address(0));
+    }
+
+    function test_migrate_revertOnPeggedTokenMismatch() public {
+        PeggedToken _fakePeggedToken = new PeggedToken("fakeVesperUSD", "fakeVesperUSD", owner);
+        Treasury _newTreasury = new Treasury(address(_fakePeggedToken), owner);
+        vm.expectRevert(Treasury.PeggedTokenMismatch.selector);
+        treasury.migrate(address(_newTreasury));
+    }
+
+    function test_migrate_revertIfTreasuryNotMigrated() public {
+        Treasury _newTreasury = new Treasury(address(VesperUSD), owner);
+        // PeggedToken.treasury() still points to old treasury, not newTreasury
+        vm.expectRevert(Treasury.TreasuryNotMigrated.selector);
+        treasury.migrate(address(_newTreasury));
+    }
+
+    function test_migrate_revertIfNotDefaultAdmin() public {
+        Treasury _newTreasury = new Treasury(address(VesperUSD), owner);
+        vm.expectRevert(abi.encodeWithSelector(UNAUTHORIZED_ACCOUNT_SELECTOR, alice, defaultAdminRole));
+        vm.prank(alice);
+        treasury.migrate(address(_newTreasury));
+    }
+
+    // --- sweep ---
+    function test_sweep_success() public {
+        MockERC20 _other = new MockERC20();
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        deal(address(_other), address(treasury), _tokenAmount);
+        treasury.sweep(address(_other), alice);
+        assertEq(_other.balanceOf(alice), _tokenAmount);
+    }
+
+    function test_sweep_revertOnReservedToken() public {
+        vm.expectRevert(Treasury.ReservedToken.selector);
+        treasury.sweep(address(token), alice);
+    }
+
+    function test_sweep_revertOnZeroReceiver() public {
+        MockERC20 _other = new MockERC20();
+        vm.expectRevert(Treasury.AddressIsZero.selector);
+        treasury.sweep(address(_other), address(0));
+    }
+
+    function test_sweep_revertOnVaultShareToken() public {
+        vm.expectRevert(Treasury.ReservedToken.selector);
+        treasury.sweep(address(mockVault), alice);
+    }
+
+    function test_sweep_revertIfNotDefaultAdmin() public {
+        MockERC20 _other = new MockERC20();
+        vm.expectRevert(abi.encodeWithSelector(UNAUTHORIZED_ACCOUNT_SELECTOR, alice, defaultAdminRole));
+        vm.prank(alice);
+        treasury.sweep(address(_other), alice);
+    }
+
+    // --- updateOracle ---
+    function test_updateOracle_success() public {
+        address _newOracle = address(new MockChainlinkOracle(2e8));
+        vm.prank(maintainer);
+        treasury.updateOracle(address(token), _newOracle, 2 hours);
+        (, address _oracle, uint256 _stalePeriod,,,) = treasury.tokenConfig(address(token));
+        assertEq(_oracle, _newOracle);
+        assertEq(_stalePeriod, 2 hours);
+    }
+
+    function test_updateOracle_revertIfNotWhitelisted() public {
+        MockERC20 _token2 = new MockERC20();
+        MockChainlinkOracle _oracle2 = new MockChainlinkOracle(1e8);
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(maintainer);
+        treasury.updateOracle(address(_token2), address(_oracle2), 1 hours);
+    }
+
+    function test_updateOracle_revertOnZeroAddress() public {
+        vm.expectRevert(Treasury.AddressIsZero.selector);
+        vm.prank(maintainer);
+        treasury.updateOracle(address(token), address(0), 1 hours);
+    }
+
+    function test_updateOracle_revertOnStalePeriodZero() public {
+        MockChainlinkOracle _newOracle = new MockChainlinkOracle(2e8);
+        vm.expectRevert(Treasury.InvalidStalePeriod.selector);
+        vm.prank(maintainer);
+        treasury.updateOracle(address(token), address(_newOracle), 0);
+    }
+
+    /// @notice Audit: Stale period must be bounded to MAX_STALE_PERIOD (72 hours).
+    function test_updateOracle_revertIfStalePeriodExceedsMax() public {
+        MockChainlinkOracle _newOracle = new MockChainlinkOracle(2e8);
+        // 72 hours + 1 second should revert after fix (max allowed = 72 hours)
+        vm.expectRevert(Treasury.InvalidStalePeriod.selector);
+        vm.prank(maintainer);
+        treasury.updateOracle(address(token), address(_newOracle), 72 hours + 1);
+    }
+
+    // --- updatePriceTolerance ---
+    function test_updatePriceTolerance_success() public {
+        vm.prank(maintainer);
+        treasury.updatePriceTolerance(500);
+        assertEq(treasury.priceTolerance(), 500);
+    }
+
+    function test_updatePriceTolerance_revertIfTooHigh() public {
+        uint256 _max = treasury.MAX_BPS();
+        vm.expectRevert(Treasury.InvalidPriceTolerance.selector);
+        vm.prank(maintainer);
+        treasury.updatePriceTolerance(_max + 1);
+    }
+
+    // --- updateSwapper ---
+    function test_updateSwapper_success() public {
+        address _newSwapper = makeAddr("newSwapper");
+        vm.prank(maintainer);
+        treasury.updateSwapper(_newSwapper);
+        assertEq(treasury.swapper(), _newSwapper);
+    }
+
+    function test_updateSwapper_revertOnZeroAddress() public {
+        vm.expectRevert(Treasury.AddressIsZero.selector);
+        vm.prank(maintainer);
+        treasury.updateSwapper(address(0));
+    }
+
+    // --- deposit onlyGateway ---
+    function test_deposit_onlyGateway_success() public {
+        uint256 _tokenAmount = 10 * TOKEN_UNIT;
+        deal(address(token), address(treasury), _tokenAmount);
+        vm.prank(gateway);
+        treasury.deposit(address(token), _tokenAmount);
+        assertEq(mockVault.balanceOf(address(treasury)), mockVault.convertToShares(_tokenAmount));
+    }
+
+    function test_deposit_revertIfCallerIsNotGateway() public {
+        vm.expectRevert(abi.encodeWithSignature("CallerIsNotAuthorized(address)", address(this)));
+        treasury.deposit(address(token), 1);
+    }
+
+    function test_deposit_onlyGateway_revertIfNotWhitelisted() public {
+        MockERC20 _token2 = new MockERC20();
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(gateway);
+        treasury.deposit(address(_token2), 10 * TOKEN_UNIT);
+    }
+
+    function test_deposit_onlyGateway_revertIfDepositPaused() public {
+        treasury.setDepositActive(address(token), false);
+        vm.expectRevert(abi.encodeWithSignature("DepositIsPaused(address)", token));
+        vm.prank(gateway);
+        treasury.deposit(address(token), 10 * TOKEN_UNIT);
+    }
+
+    // --- withdraw onlyGateway ---
+    function test_withdraw_onlyGateway_withdrawFromVault() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        deal(address(token), address(treasury), _tokenAmount);
+        treasury.push(address(token), _tokenAmount);
+
+        assertEq(token.balanceOf(alice), 0);
+        vm.prank(gateway);
+        treasury.withdraw(address(token), _tokenAmount / 2, alice);
+        assertEq(token.balanceOf(alice), _tokenAmount / 2);
+    }
+
+    function test_withdraw_onlyGateway_withdrawFromTreasury() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        deal(address(token), address(treasury), _tokenAmount);
+
+        assertEq(token.balanceOf(alice), 0);
+        vm.prank(gateway);
+        treasury.withdraw(address(token), _tokenAmount / 2, alice);
+        assertEq(token.balanceOf(alice), _tokenAmount / 2);
+    }
+
+    function test_withdraw_onlyGateway_withdrawFromTreasuryAndVault() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        deal(address(token), address(treasury), _tokenAmount);
+        // push half to vault and keep half in treasury
+        treasury.push(address(token), _tokenAmount / 2);
+
+        assertEq(token.balanceOf(alice), 0);
+        vm.prank(gateway);
+        // withdraw _tokenAmount
+        treasury.withdraw(address(token), _tokenAmount, alice);
+        assertEq(token.balanceOf(alice), _tokenAmount);
+    }
+
+    function test_withdraw_onlyGateway_revertIfNotWhitelisted() public {
+        MockERC20 _token2 = new MockERC20();
+
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(gateway);
+        treasury.withdraw(address(_token2), 10 * TOKEN_UNIT, alice);
+    }
+
+    function test_withdraw_onlyGateway_revertIfWithdrawPaused() public {
+        treasury.setWithdrawActive(address(token), false);
+        vm.expectRevert(abi.encodeWithSignature("WithdrawIsPaused(address)", token));
+        vm.prank(gateway);
+        treasury.withdraw(address(token), 10 * TOKEN_UNIT, alice);
+    }
+
+    // --- push ---
+    function test_push_onlyKeeper_success() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        treasury.grantRole(keeperRole, keeper);
+        deal(address(token), address(treasury), _tokenAmount);
+        treasury.push(address(token), _tokenAmount);
+        assertEq(mockVault.balanceOf(address(treasury)), _tokenAmount * VAULT_UNIT / TOKEN_UNIT);
+    }
+
+    function test_push_onlyKeeper_maxAmountDepositsAllBalance() public {
+        uint256 _tokenAmount = 123 * TOKEN_UNIT;
+        deal(address(token), address(treasury), _tokenAmount);
+        treasury.grantRole(keeperRole, keeper);
+        vm.prank(keeper);
+        treasury.push(address(token), type(uint256).max);
+        assertEq(mockVault.balanceOf(address(treasury)), _tokenAmount * VAULT_UNIT / TOKEN_UNIT);
+        assertEq(token.balanceOf(address(treasury)), 0);
+    }
+
+    function test_push_onlyKeeper_revertIfNotWhitelisted() public {
+        treasury.grantRole(keeperRole, keeper);
+        MockERC20 _token2 = new MockERC20();
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(keeper);
+        treasury.push(address(_token2), 10 * TOKEN_UNIT);
+    }
+
+    function test_onlyKeeper_revertIfCallerIsNotKeeper() public {
+        vm.expectRevert(abi.encodeWithSignature("AccessControlUnauthorizedAccount(address,bytes32)", alice, keeperRole));
+        vm.prank(alice);
+        treasury.push(address(token), 1);
+    }
+
+    // --- pull ---
+    function test_pull_onlyKeeper_success() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        treasury.grantRole(keeperRole, keeper);
+        deal(address(token), address(treasury), _tokenAmount);
+        treasury.push(address(token), _tokenAmount);
+        assertEq(token.balanceOf(address(treasury)), 0);
+        vm.prank(keeper);
+        // pull half of the amount
+        treasury.pull(address(token), _tokenAmount / 2);
+        assertEq(token.balanceOf(address(treasury)), _tokenAmount / 2);
+    }
+
+    function test_pull_onlyKeeper_revertIfNotWhitelisted() public {
+        treasury.grantRole(keeperRole, keeper);
+        MockERC20 _token2 = new MockERC20();
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(keeper);
+        treasury.pull(address(_token2), 10 * TOKEN_UNIT);
+    }
+
+    // --- setDepositActive ---
+    function test_setDepositActive_onlyKeeper_success() public {
+        treasury.grantRole(keeperRole, keeper);
+        (,,, bool depositActiveBefore,,) = treasury.tokenConfig(address(token));
+        assertTrue(depositActiveBefore, "Deposit should be active initially");
+
+        vm.prank(keeper);
+        treasury.setDepositActive(address(token), false);
+        (,,, bool depositActiveAfter,,) = treasury.tokenConfig(address(token));
+        assertFalse(depositActiveAfter, "Deposit should be inactive after setting false");
+    }
+
+    function test_setDepositActive_idempotent() public {
+        treasury.grantRole(keeperRole, keeper);
+        // Setting to same value should not change state
+        vm.prank(keeper);
+        treasury.setDepositActive(address(token), true);
+        (,,, bool depositActive,,) = treasury.tokenConfig(address(token));
+        assertTrue(depositActive, "Deposit should still be active");
+    }
+
+    function test_setDepositActive_onlyKeeper_revertIfNotWhitelisted() public {
+        treasury.grantRole(keeperRole, keeper);
+        MockERC20 _token2 = new MockERC20();
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(keeper);
+        treasury.setDepositActive(address(_token2), false);
+    }
+
+    // --- setWithdrawActive ---
+    function test_setWithdrawActive_onlyKeeper_success() public {
+        treasury.grantRole(keeperRole, keeper);
+        (,,,, bool withdrawActiveBefore,) = treasury.tokenConfig(address(token));
+        assertTrue(withdrawActiveBefore, "Withdraw should be active initially");
+
+        vm.prank(keeper);
+        treasury.setWithdrawActive(address(token), false);
+        (,,,, bool withdrawActiveAfter,) = treasury.tokenConfig(address(token));
+        assertFalse(withdrawActiveAfter, "Withdraw should be inactive after setting false");
+    }
+
+    function test_setWithdrawActive_idempotent() public {
+        treasury.grantRole(keeperRole, keeper);
+        // Setting to same value should not change state
+        vm.prank(keeper);
+        treasury.setWithdrawActive(address(token), true);
+        (,,,, bool withdrawActive,) = treasury.tokenConfig(address(token));
+        assertTrue(withdrawActive, "Withdraw should still be active");
+    }
+
+    function test_setWithdrawActive_onlyKeeper_revertIfNotWhitelisted() public {
+        treasury.grantRole(keeperRole, keeper);
+        MockERC20 _token2 = new MockERC20();
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        vm.prank(keeper);
+        treasury.setWithdrawActive(address(_token2), false);
+    }
+
+    // --- swap ---
+
+    /// @notice Audit S6: Treasury.swap() should validate swapper is set
+    function test_swap_revertIfSwapperNotSet() public {
+        MockERC20 _other = new MockERC20();
+        uint256 _amountIn = 100 * TOKEN_UNIT;
+        deal(address(_other), address(treasury), _amountIn);
+        treasury.grantRole(keeperRole, keeper);
+        vm.expectRevert(Treasury.SwapperNotSet.selector);
+        vm.prank(keeper);
+        treasury.swap(address(_other), address(token), _amountIn, 1);
+    }
+
+    function test_swap_onlyKeeper_success() public {
+        address _swapper = address(new MockSwapper());
+        treasury.updateSwapper(_swapper);
+        deal(address(token), _swapper, 10000 * TOKEN_UNIT);
+
+        MockERC20 _other = new MockERC20();
+        uint256 _amountIn = 100 * TOKEN_UNIT;
+        deal(address(_other), address(treasury), _amountIn);
+
+        assertEq(token.balanceOf(address(treasury)), 0);
+        uint256 _minAmountOut = 500 * TOKEN_UNIT;
+        treasury.grantRole(keeperRole, keeper);
+        vm.prank(keeper);
+        treasury.swap(address(_other), address(token), _amountIn, _minAmountOut);
+
+        assertGt(token.balanceOf(address(treasury)), _minAmountOut);
+    }
+
+    function test_swap_onlyKeeper_revertIfReservedToken() public {
+        vm.prank(maintainer);
+        treasury.updateSwapper(makeAddr("swapper"));
+        treasury.grantRole(keeperRole, keeper);
+        vm.expectRevert(Treasury.ReservedToken.selector);
+        vm.prank(keeper);
+        treasury.swap(address(token), address(token), 10 * TOKEN_UNIT, 1);
+    }
+
+    function test_swap_onlyKeeper_revertOnVaultShareToken() public {
+        vm.prank(maintainer);
+        treasury.updateSwapper(makeAddr("swapper"));
+        treasury.grantRole(keeperRole, keeper);
+        vm.expectRevert(Treasury.ReservedToken.selector);
+        vm.prank(keeper);
+        treasury.swap(address(mockVault), address(token), 1, 1);
+    }
+
+    // --- getters ---
+    function test_getPrice_success() public view {
+        (uint256 _latest, uint256 _unitPrice) = treasury.getPrice(address(token));
+        assertEq(_latest, 1e8);
+        assertEq(_unitPrice, 1e8);
+    }
+
+    function test_getPrice_revertIfStale() public {
+        vm.warp(2 hours);
+        vm.expectRevert(abi.encodeWithSelector(Treasury.StalePrice.selector, address(mockOracle)));
+        treasury.getPrice(address(token));
+    }
+
+    function test_getPrice_revertIfZeroPrice() public {
+        mockOracle.updatePrice(0);
+        vm.expectRevert(Treasury.InvalidOraclePrice.selector);
+        treasury.getPrice(address(token));
+    }
+
+    function test_getPrice_revertIfNegativePrice() public {
+        mockOracle.updatePrice(-1e8);
+        vm.expectRevert(Treasury.InvalidOraclePrice.selector);
+        treasury.getPrice(address(token));
+    }
+
+    function test_getPrice_revertIfOutOfTolerance() public {
+        mockOracle.updatePrice(2e8); // $2
+        vm.expectRevert(abi.encodeWithSignature("PriceExceedTolerance(uint256,uint256,uint256)", 2e8, 1.01e8, 0.99e8));
+        treasury.getPrice(address(token));
+    }
+
+    function test_getPrice_revertIfUnsupportedToken() public {
+        address _token2 = address(new MockERC20());
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", _token2));
+        treasury.getPrice(_token2);
+    }
+
+    function test_getPrice_wbtcLikeCollateral_success() public {
+        MockERC20 _wbtc = new MockERC20();
+        _wbtc.setDecimals(8);
+        MockYieldVault _wbtcVault = new MockYieldVault(address(_wbtc));
+        MockChainlinkOracle _wbtcBtcOracle = new MockChainlinkOracle(1e8);
+
+        treasury.addToWhitelist(address(_wbtc), address(_wbtcVault), address(_wbtcBtcOracle), 1 hours);
+
+        (uint256 _latest, uint256 _unitPrice) = treasury.getPrice(address(_wbtc));
+        assertEq(_latest, 1e8);
+        assertEq(_unitPrice, 1e8);
+    }
+
+    function test_getPrice_hemiBtcLikeCollateral_revertIfNotNearParity() public {
+        MockERC20 _hemiBtc = new MockERC20();
+        _hemiBtc.setDecimals(8);
+        MockYieldVault _hemiBtcVault = new MockYieldVault(address(_hemiBtc));
+        MockChainlinkOracle _hemiBtcBtcOracle = new MockChainlinkOracle(0.97e8);
+
+        treasury.addToWhitelist(address(_hemiBtc), address(_hemiBtcVault), address(_hemiBtcBtcOracle), 1 hours);
+
+        vm.expectRevert(
+            abi.encodeWithSignature("PriceExceedTolerance(uint256,uint256,uint256)", 0.97e8, 1.01e8, 0.99e8)
+        );
+        treasury.getPrice(address(_hemiBtc));
+    }
+
+    function test_getPrice_hemiBtcLikeCollateral_withinTolerance_success() public {
+        MockERC20 _hemiBtc = new MockERC20();
+        _hemiBtc.setDecimals(8);
+        MockYieldVault _hemiBtcVault = new MockYieldVault(address(_hemiBtc));
+        MockChainlinkOracle _hemiBtcBtcOracle = new MockChainlinkOracle(0.995e8);
+
+        treasury.addToWhitelist(address(_hemiBtc), address(_hemiBtcVault), address(_hemiBtcBtcOracle), 1 hours);
+
+        (uint256 _latest, uint256 _unitPrice) = treasury.getPrice(address(_hemiBtc));
+        assertEq(_latest, 0.995e8);
+        assertEq(_unitPrice, 1e8);
+    }
+
+    function test_isWhitelistedToken() public view {
+        assertTrue(treasury.isWhitelistedToken(address(token)));
+    }
+
+    function test_whitelistedTokens() public view {
+        address[] memory _tokens = treasury.whitelistedTokens();
+        assertTrue(_tokens.length > 0);
+    }
+
+    function test_gateway_returnsPeggedTokenGateway() public view {
+        assertEq(treasury.gateway(), gateway);
+    }
+
+    function test_owner_returnsPeggedTokenOwner() public view {
+        assertEq(treasury.owner(), owner);
+    }
+
+    function test_withdrawable() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT;
+        treasury.grantRole(keeperRole, keeper);
+        deal(address(token), address(treasury), _tokenAmount);
+        vm.prank(keeper);
+        // push half amount
+        treasury.push(address(token), 50 * TOKEN_UNIT);
+
+        uint256 _withdrawable = treasury.withdrawable(address(token));
+        // withdrawable should include token balance in treasury and vault
+        assertEq(_withdrawable, _tokenAmount);
+    }
+
+    function test_withdrawable_returnZeroIfNotWhitelisted() public {
+        MockERC20 _token2 = new MockERC20();
+        assertEq(treasury.withdrawable(address(_token2)), 0);
+    }
+
+    // --- reserve ---
+    function test_reserve_tokenInTreasury() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT; // 100 tokens
+        deal(address(token), address(treasury), _tokenAmount);
+        // Expected reserve should be 100 * 1e18, as the price is $1.
+        assertEq(treasury.reserve(), 100e18);
+    }
+
+    function test_reserve_tokenInVault() public {
+        uint256 _tokenAmount = 100 * TOKEN_UNIT; // 100 tokens
+        deal(address(token), address(treasury), _tokenAmount);
+
+        vm.prank(gateway);
+        treasury.deposit(address(token), _tokenAmount);
+        // Expected reserve should be 100 * 1e18, as the price is $1.
+        assertEq(treasury.reserve(), 100e18);
+    }
+
+    function test_reserve_withMultipleTokens() public {
+        uint256 _token1Amount = 100 * TOKEN_UNIT; // 100 tokens
+        deal(address(token), address(treasury), _token1Amount);
+        uint256 _expectedReserve1 = (_token1Amount * 1e18) / TOKEN_UNIT;
+
+        // 2. Whitelist a new token with 18 decimals
+        MockERC20 _token2 = new MockERC20();
+        _token2.setDecimals(18);
+        MockYieldVault _vault2 = new MockYieldVault(address(_token2));
+        MockChainlinkOracle _oracle2 = new MockChainlinkOracle(1e8); // $1
+        treasury.addToWhitelist(address(_token2), address(_vault2), address(_oracle2), 1 hours);
+
+        uint256 _token2Amount = 50e18; // 50 tokens
+        deal(address(_token2), address(treasury), _token2Amount);
+        uint256 _expectedReserve2 = 50e18;
+
+        assertEq(treasury.reserve(), _expectedReserve1 + _expectedReserve2);
+    }
+
+    function test_reserve_withPriceChange() public {
+        mockOracle.updatePrice(1.01e8);
+
+        uint256 _tokenAmount = 100 * TOKEN_UNIT; // 100 tokens
+        deal(address(token), address(treasury), _tokenAmount);
+
+        // Expected reserve should be 101 * 1e18.
+        (uint256 _latestPrice, uint256 _unitPrice) = treasury.getPrice(address(token));
+        uint256 _reserveInTokenDecimal = _tokenAmount.mulDiv(_latestPrice, _unitPrice);
+        uint256 _expectedReserve = (_reserveInTokenDecimal * 1e18) / TOKEN_UNIT;
+        assertEq(treasury.reserve(), _expectedReserve);
+    }
+
+    function test_reserve_btcLikeCollateral_withinTolerance_usesOracleRatio() public {
+        MockERC20 _wbtc = new MockERC20();
+        _wbtc.setDecimals(8);
+        MockYieldVault _wbtcVault = new MockYieldVault(address(_wbtc));
+        MockChainlinkOracle _wbtcBtcOracle = new MockChainlinkOracle(0.995e8);
+
+        treasury.addToWhitelist(address(_wbtc), address(_wbtcVault), address(_wbtcBtcOracle), 1 hours);
+
+        uint256 _amount = 2e8; // 2 WBTC
+        deal(address(_wbtc), address(treasury), _amount);
+
+        uint256 _reserveInTokenDecimals = _amount.mulDiv(0.995e8, 1e8);
+        uint256 _expectedReserve = _reserveInTokenDecimals * 1e10; // normalize 8 decimals to 18
+        assertEq(treasury.reserve(), _expectedReserve);
+    }
+
+    function test_reserve_isZero_whenNoTokens() public view {
+        assertEq(treasury.reserve(), 0);
+    }
+
+    // --- harvest ---
+    function test_harvest() public {
+        address umm = makeAddr("UMM");
+        treasury.grantRole(ummRole, umm);
+
+        // Mint 800 PeggedToken
+        vm.prank(gateway);
+        VesperUSD.mint(alice, 800e18);
+        // Add 1000 tokens for treasury to create excess of 200 tokens
+        deal(address(token), address(treasury), 1000 * TOKEN_UNIT);
+
+        vm.prank(umm);
+        treasury.harvest(address(token), umm);
+
+        assertEq(token.balanceOf(umm), 200 * TOKEN_UNIT);
+        assertEq(token.balanceOf(address(treasury)), 800 * TOKEN_UNIT);
+    }
+
+    function test_harvest_withVaultBalance() public {
+        address umm = makeAddr("UMM");
+        treasury.grantRole(ummRole, umm);
+
+        // Mint 600 PeggedToken
+        vm.prank(gateway);
+        VesperUSD.mint(alice, 600e18);
+        // Add 1000 tokens in treasury creating excess of 400.
+        uint256 tokenAmount = 1000 * TOKEN_UNIT;
+        deal(address(token), address(treasury), tokenAmount);
+        // Push 900 tokens into the vault and keep 100 in treasury
+        treasury.push(address(token), tokenAmount - (100 * TOKEN_UNIT));
+
+        vm.prank(umm);
+        treasury.harvest(address(token), umm);
+
+        assertEq(token.balanceOf(umm), 400 * TOKEN_UNIT);
+        assertEq(token.balanceOf(address(treasury)), 0);
+        assertEq(token.balanceOf(address(mockVault)), 600 * TOKEN_UNIT);
+        assertEq(treasury.withdrawable(address(token)), 600 * TOKEN_UNIT);
+    }
+
+    function test_harvest_noExcess() public {
+        address umm = makeAddr("UMM");
+        treasury.grantRole(ummRole, umm);
+
+        // No excess tokens
+        vm.prank(gateway);
+        VesperUSD.mint(owner, 1000e18);
+        deal(address(token), address(treasury), 1000 * TOKEN_UNIT);
+
+        uint256 balanceBefore = token.balanceOf(address(treasury));
+
+        vm.prank(umm);
+        treasury.harvest(address(token), umm);
+
+        // No tokens should be withdrawn
+        assertEq(token.balanceOf(umm), 0);
+        assertEq(token.balanceOf(address(treasury)), balanceBefore);
+    }
+
+    function test_harvest_withPriceChange() public {
+        treasury.grantRole(ummRole, alice);
+
+        // Mint 900 PeggedToken
+        vm.prank(gateway);
+        VesperUSD.mint(alice, 900e18);
+        // Set collateral price to $0.9
+        mockOracle.updatePrice(0.9e8);
+        treasury.updatePriceTolerance(1000);
+        // Add 1000 tokens to the treasury, creating no excess due to price
+        deal(address(token), address(treasury), 1000 * TOKEN_UNIT);
+
+        // Alice has UMM_ROLE
+        vm.prank(alice);
+        treasury.harvest(address(token), alice);
+
+        assertEq(token.balanceOf(alice), 0);
+    }
+
+    function test_harvest_btcLikeCollateral_withinTolerance_withdrawsExpectedExcess() public {
+        address umm = makeAddr("UMM");
+        treasury.grantRole(ummRole, umm);
+
+        MockERC20 _wbtc = new MockERC20();
+        _wbtc.setDecimals(8);
+        MockYieldVault _wbtcVault = new MockYieldVault(address(_wbtc));
+        MockChainlinkOracle _wbtcBtcOracle = new MockChainlinkOracle(0.995e8);
+
+        treasury.addToWhitelist(address(_wbtc), address(_wbtcVault), address(_wbtcBtcOracle), 1 hours);
+
+        uint256 _wbtcAmount = 2e8; // 2 WBTC in treasury
+        deal(address(_wbtc), address(treasury), _wbtcAmount);
+
+        // Backed supply is 1.5e18, reserve is 1.99e18 -> excess is 0.49e18.
+        vm.prank(gateway);
+        VesperUSD.mint(alice, 1.5e18);
+
+        uint256 _expectedExcessInPegUnits = 1.99e18 - 1.5e18;
+        uint256 _expectedHarvest = _expectedExcessInPegUnits.mulDiv(1e8, 0.995e8) / 1e10;
+
+        vm.prank(umm);
+        uint256 _harvested = treasury.harvest(address(_wbtc), umm);
+
+        assertEq(_harvested, _expectedHarvest);
+        assertEq(_wbtc.balanceOf(umm), _expectedHarvest);
+        assertEq(_wbtc.balanceOf(address(treasury)), _wbtcAmount - _expectedHarvest);
+    }
+
+    function test_harvest_revertIfNotUMM() public {
+        vm.expectRevert(
+            abi.encodeWithSignature("AccessControlUnauthorizedAccount(address,bytes32)", alice, treasury.UMM_ROLE())
+        );
+        vm.prank(alice);
+        treasury.harvest(address(token), alice);
+    }
+
+    function test_harvest_revertIfNotWhitelisted() public {
+        treasury.grantRole(ummRole, alice);
+
+        MockERC20 invalidToken = new MockERC20();
+        vm.expectRevert(abi.encodeWithSignature("UnsupportedToken(address)", address(invalidToken)));
+        vm.prank(alice);
+        treasury.harvest(address(invalidToken), alice);
+    }
+
+    function test_harvest_revertIfReceiverIsZero() public {
+        treasury.grantRole(ummRole, alice);
+
+        vm.expectRevert(Treasury.AddressIsZero.selector);
+        vm.prank(alice);
+        treasury.harvest(address(token), address(0));
+    }
+}
