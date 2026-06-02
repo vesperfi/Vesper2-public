@@ -1,19 +1,19 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployNonUpgradeable, ContractAliases} from '../../helpers'
-import {PeggedTokenConfig} from '../../config'
-import Address from '../../helpers/address'
+import {deployNonUpgradeable, ContractAliases, NonUpgradableContracts} from '../../../helpers'
+import {VesperUSDConfig} from '../../../config'
+import Address from '../../../helpers/address'
 
-const {PeggedToken} = ContractAliases
+const {VesperUSD} = ContractAliases
 
 /**
- * Deploy PeggedToken (VesperUSD)
+ * Deploy PeggedToken (USDv)
  *
  * This is a NON-UPGRADEABLE contract that serves as the stablecoin.
  *
  * Constructor args:
  * - name_: "Vesper USD"
- * - symbol_: "VesperUSD"
+ * - symbol_: "USDv"
  * - owner_: GOVERNOR (multisig) or deployer on local networks
  *
  * After deployment, need to:
@@ -27,17 +27,15 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {deployer} = await getNamedAccounts()
 
   // Use deployer as owner on local networks, GOVERNOR on production
-  const owner = ['hardhat', 'localhost'].includes(hre.network.name)
-    ? deployer
-    : Address.GOVERNOR || deployer
+  const owner = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
-  await deployNonUpgradeable(hre, PeggedToken, [
-    PeggedTokenConfig.name, // name
-    PeggedTokenConfig.symbol, // symbol
+  await deployNonUpgradeable(hre, NonUpgradableContracts.VesperUSD, [
+    VesperUSDConfig.name, // name
+    VesperUSDConfig.symbol, // symbol
     owner, // owner
   ])
 }
 
-func.tags = [PeggedToken]
+func.tags = [VesperUSD]
 
 export default func

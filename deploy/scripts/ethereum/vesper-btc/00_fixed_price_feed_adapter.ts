@@ -1,6 +1,6 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployNonUpgradeable, ContractAliases} from '../../../helpers'
+import {deployNonUpgradeable, ContractAliases, NonUpgradableContracts} from '../../../helpers'
 
 const {FixedPriceFeedAdapter} = ContractAliases
 
@@ -14,7 +14,7 @@ const {FixedPriceFeedAdapter} = ContractAliases
  * - description_: "WBTC / BTC"
  */
 const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
-  await deployNonUpgradeable(hre, FixedPriceFeedAdapter, [
+  await deployNonUpgradeable(hre, NonUpgradableContracts.FixedPriceFeedAdapter, [
     100_000_000, // price_: 1.0 at 8 decimals
     8, // decimals_
     'WBTC / BTC', // description_

@@ -55,13 +55,35 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
   },
 }
 
+// Resolve the address set for a chain (defaults to mainnet if not found).
+export const getNetworkAddresses = (chainId: number): NetworkAddresses => {
+  const addresses = NetworkAddresses[chainId]
+  if (!addresses) {
+    // Default to mainnet addresses if chain not found
+    return NetworkAddresses[1]
+  }
+  return addresses
+}
+
 // =============================================================================
-// PEGGED TOKEN (VesperUSD) CONFIGURATION
+// VESPER USD (USDv) TOKEN CONFIGURATION
 // =============================================================================
 
-export const PeggedTokenConfig = {
+export const VesperUSDConfig = {
   name: 'Vesper USD',
-  symbol: 'VesperUSD',
+  symbol: 'USDv',
+}
+
+// =============================================================================
+// USDC PRICE FEED CONFIGURATION
+// =============================================================================
+
+// USDv launches with USDC as the only collateral and prices it with a hardcoded
+// 1.0 (FixedPriceFeedAdapter), making USDv a 1:1 yield-bearing USDC wrapper.
+export const UsdcPriceFeedConfig = {
+  price: '100000000', // 1.0 at 8 decimals (1e8)
+  decimals: 8,
+  description: 'USDC / USD (fixed 1.0)',
 }
 
 // =============================================================================
@@ -70,7 +92,7 @@ export const PeggedTokenConfig = {
 
 export const VesperBTCConfig = {
   name: 'Vesper BTC',
-  symbol: 'VesperBTC',
+  symbol: 'BTCv',
 }
 
 // =============================================================================
@@ -86,9 +108,9 @@ export const TreasuryConfig = {
 // GATEWAY CONFIGURATION
 // =============================================================================
 
-export const GatewayConfig = {
+export const VesperUSDGatewayConfig = {
   // Maximum total mint limit for PeggedToken
-  mintLimit: parseEther('100000000'), // 100M VesperUSD
+  mintLimit: parseEther('100000000'), // 100M USDv
 
   // Withdrawal delay period in seconds
   withdrawalDelay: 2 * 60,
@@ -103,12 +125,12 @@ export const VesperBTCGatewayConfig = {
 }
 
 // =============================================================================
-// STAKING VAULT (sVesperUSD) CONFIGURATION
+// STAKING VAULT (Staked Vesper USD / sUSDv) CONFIGURATION
 // =============================================================================
 
-export const StakingVaultConfig = {
+export const SVesperUSDConfig = {
   name: 'Staked Vesper USD',
-  symbol: 'sVesperUSD',
+  symbol: 'sUSDv',
 
   // Default cooldown duration is set in contract: 7 days
   // Min: 1 day, Max: 30 days
@@ -121,7 +143,7 @@ export const StakingVaultConfig = {
 
 export const SVesperBTCConfig = {
   name: 'Staked Vesper BTC',
-  symbol: 'sVesperBTC',
+  symbol: 'sBTCv',
 }
 
 // =============================================================================
@@ -139,14 +161,15 @@ export const YieldDistributorConfig = {
 // =============================================================================
 
 export const ContractAliases = {
-  // VesperUSD ecosystem
-  PeggedToken: 'PeggedToken',
-  Treasury: 'Treasury',
-  Gateway: 'Gateway',
-  StakingVault: 'StakingVault',
-  YieldDistributor: 'YieldDistributor',
+  // Vesper USD (USDv) ecosystem
+  VesperUSD: 'VesperUSD',
+  VesperUSDTreasury: 'VesperUSDTreasury',
+  VesperUSDGateway: 'VesperUSDGateway',
+  SVesperUSD: 'SVesperUSD',
+  VesperUSDYieldDistributor: 'VesperUSDYieldDistributor',
   ChainlinkFeedAdapter: 'ChainlinkFeedAdapter',
   DerivedPriceFeedAdapter: 'DerivedPriceFeedAdapter',
+  UsdcPriceFeedAdapter: 'UsdcPriceFeedAdapter', // FixedPriceFeedAdapter
 
   // VesperBTC ecosystem
   VesperBTC: 'VesperBTC',
@@ -167,17 +190,17 @@ interface ContractConfig {
 }
 
 export const UpgradableContracts: {[key: string]: ContractConfig} = {
-  // VesperUSD ecosystem
-  Gateway: {
-    alias: 'Gateway',
+  // Vesper USD (USDv) ecosystem
+  VesperUSDGateway: {
+    alias: ContractAliases.VesperUSDGateway,
     contract: 'Gateway',
   },
-  StakingVault: {
-    alias: 'StakingVault',
+  SVesperUSD: {
+    alias: ContractAliases.SVesperUSD,
     contract: 'StakingVault',
   },
-  YieldDistributor: {
-    alias: 'YieldDistributor',
+  VesperUSDYieldDistributor: {
+    alias: ContractAliases.VesperUSDYieldDistributor,
     contract: 'YieldDistributor',
   },
 
@@ -197,14 +220,17 @@ export const UpgradableContracts: {[key: string]: ContractConfig} = {
 }
 
 // =============================================================================
-// HELPER FUNCTION TO GET ADDRESSES BY CHAIN ID
+// NON-UPGRADEABLE CONTRACTS CONFIGURATION
 // =============================================================================
+export const NonUpgradableContracts: {[key: string]: ContractConfig} = {
+  // Vesper USD (USDv) ecosystem
+  VesperUSD: {alias: ContractAliases.VesperUSD, contract: 'PeggedToken'},
+  VesperUSDTreasury: {alias: ContractAliases.VesperUSDTreasury, contract: 'Treasury'},
+  UsdcPriceFeedAdapter: {alias: ContractAliases.UsdcPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
 
-export const getNetworkAddresses = (chainId: number): NetworkAddresses => {
-  const addresses = NetworkAddresses[chainId]
-  if (!addresses) {
-    // Default to mainnet addresses if chain not found
-    return NetworkAddresses[1]
-  }
-  return addresses
+  // VesperBTC ecosystem
+  VesperBTC: {alias: ContractAliases.VesperBTC, contract: 'PeggedToken'},
+  VesperBTCTreasury: {alias: ContractAliases.VesperBTCTreasury, contract: 'Treasury'},
+  FixedPriceFeedAdapter: {alias: ContractAliases.FixedPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
+  DerivedPriceFeedAdapter: {alias: ContractAliases.DerivedPriceFeedAdapter, contract: 'DerivedPriceFeedAdapter'},
 }

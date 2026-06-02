@@ -1,9 +1,9 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployNonUpgradeable, ContractAliases} from '../../helpers'
-import Address from '../../helpers/address'
+import {deployNonUpgradeable, ContractAliases, NonUpgradableContracts} from '../../../helpers'
+import Address from '../../../helpers/address'
 
-const {PeggedToken, Treasury} = ContractAliases
+const {VesperUSD, VesperUSDTreasury} = ContractAliases
 
 /**
  * Deploy Treasury
@@ -11,7 +11,7 @@ const {PeggedToken, Treasury} = ContractAliases
  * This is a NON-UPGRADEABLE contract that manages collateral and yield vaults.
  *
  * Constructor args:
- * - peggedToken_: Address of the PeggedToken (VesperUSD) contract
+ * - peggedToken_: Address of the PeggedToken (USDv) contract
  * - admin_: GOVERNOR (multisig) or deployer on local networks
  *
  * The Treasury:
@@ -31,20 +31,18 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {deployer} = await getNamedAccounts()
 
   // Get the deployed PeggedToken address
-  const {address: peggedTokenAddress} = await get(PeggedToken)
+  const {address: vesperUSDAddress} = await get(VesperUSD)
 
   // Use deployer as admin on local networks, GOVERNOR on production
-  const admin = ['hardhat', 'localhost'].includes(hre.network.name)
-    ? deployer
-    : Address.GOVERNOR || deployer
+  const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
-  await deployNonUpgradeable(hre, Treasury, [
-    peggedTokenAddress, // peggedToken_
+  await deployNonUpgradeable(hre, NonUpgradableContracts.VesperUSDTreasury, [
+    vesperUSDAddress, // peggedToken_
     admin, // admin_
   ])
 }
 
-func.tags = [Treasury]
-func.dependencies = [PeggedToken]
+func.tags = [VesperUSDTreasury]
+func.dependencies = [VesperUSD]
 
 export default func

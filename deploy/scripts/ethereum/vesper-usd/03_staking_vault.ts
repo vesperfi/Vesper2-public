@@ -1,21 +1,21 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../helpers'
-import {StakingVaultConfig} from '../../config'
-import Address from '../../helpers/address'
+import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../../helpers'
+import {SVesperUSDConfig} from '../../../config'
+import Address from '../../../helpers/address'
 
-const {PeggedToken, StakingVault} = ContractAliases
+const {VesperUSD, SVesperUSD} = ContractAliases
 
 /**
- * Deploy StakingVault (sVesperUSD) - UPGRADEABLE
+ * Deploy StakingVault (sUSDv) - UPGRADEABLE
  *
  * This is an UPGRADEABLE contract via OpenZeppelin v5 TransparentProxy pattern.
  * Uses the default OZ v5 ProxyAdmin (auto-created by the proxy, owned by GOVERNOR).
  *
  * Initialize args:
- * - asset_: Address of the underlying asset (PeggedToken/VesperUSD)
+ * - asset_: Address of the underlying asset (PeggedToken/USDv)
  * - name_: "Staked Vesper USD"
- * - symbol_: "sVesperUSD"
+ * - symbol_: "sUSDv"
  * - owner_: GOVERNOR (multisig) or deployer on local networks
  *
  * The StakingVault:
@@ -34,27 +34,25 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {get} = deployments
   const {deployer} = await getNamedAccounts()
 
-  // Get the deployed PeggedToken (VesperUSD) address as underlying asset
-  const {address: peggedTokenAddress} = await get(PeggedToken)
+  // Get the deployed PeggedToken (USDv) address as underlying asset
+  const {address: vesperUSDAddress} = await get(VesperUSD)
 
   // Use deployer as owner on local networks, GOVERNOR on production
-  const owner = ['hardhat', 'localhost'].includes(hre.network.name)
-    ? deployer
-    : Address.GOVERNOR || deployer
+  const owner = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
   await deployUpgradable({
     hre,
-    contractConfig: UpgradableContracts.StakingVault,
+    contractConfig: UpgradableContracts.SVesperUSD,
     initializeArgs: [
-      peggedTokenAddress, // asset_
-      StakingVaultConfig.name, // name_
-      StakingVaultConfig.symbol, // symbol_
+      vesperUSDAddress, // asset_
+      SVesperUSDConfig.name, // name_
+      SVesperUSDConfig.symbol, // symbol_
       owner, // owner_
     ],
   })
 }
 
-func.tags = [StakingVault]
-func.dependencies = [PeggedToken]
+func.tags = [SVesperUSD]
+func.dependencies = [VesperUSD]
 
 export default func

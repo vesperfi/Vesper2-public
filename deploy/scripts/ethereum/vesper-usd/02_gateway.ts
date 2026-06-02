@@ -1,9 +1,9 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../helpers'
-import {GatewayConfig} from '../../config'
+import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../../helpers'
+import {VesperUSDGatewayConfig} from '../../../config'
 
-const {PeggedToken, Gateway} = ContractAliases
+const {VesperUSD, VesperUSDGateway} = ContractAliases
 
 /**
  * Deploy Gateway (UPGRADEABLE)
@@ -12,8 +12,8 @@ const {PeggedToken, Gateway} = ContractAliases
  * Uses the default OZ v5 ProxyAdmin (auto-created by the proxy, owned by GOVERNOR).
  *
  * Initialize args:
- * - peggedToken_: Address of the PeggedToken (VesperUSD) contract
- * - mintLimit_: Maximum total mint limit (e.g., 100M VesperUSD)
+ * - peggedToken_: Address of the PeggedToken (USDv) contract
+ * - mintLimit_: Maximum total mint limit (e.g., 100M USDv)
  * - initialWithdrawalDelay_: Withdrawal delay period (e.g., 7 days = 604800 seconds)
  *
  * The Gateway:
@@ -31,20 +31,20 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {get} = deployments
 
   // Get the deployed PeggedToken address
-  const {address: peggedTokenAddress} = await get(PeggedToken)
+  const {address: vesperUSDAddress} = await get(VesperUSD)
 
   await deployUpgradable({
     hre,
-    contractConfig: UpgradableContracts.Gateway,
+    contractConfig: UpgradableContracts.VesperUSDGateway,
     initializeArgs: [
-      peggedTokenAddress, // peggedToken_
-      GatewayConfig.mintLimit, // mintLimit_
-      GatewayConfig.withdrawalDelay, // initialWithdrawalDelay_
+      vesperUSDAddress, // peggedToken_
+      VesperUSDGatewayConfig.mintLimit, // mintLimit_
+      VesperUSDGatewayConfig.withdrawalDelay, // initialWithdrawalDelay_
     ],
   })
 }
 
-func.tags = [Gateway]
-func.dependencies = [PeggedToken]
+func.tags = [VesperUSDGateway]
+func.dependencies = [VesperUSD]
 
 export default func

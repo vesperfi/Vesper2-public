@@ -3,7 +3,7 @@ import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {Deployment} from 'hardhat-deploy/types'
 import Address from './address'
 import {executeForcedTxUsingMultiSig, saveForMultiSigBatchExecution} from './gnosis-safe'
-import {UpgradableContracts, ContractAliases} from '../config'
+import {UpgradableContracts, NonUpgradableContracts, ContractAliases} from '../config'
 
 const {GOVERNOR} = Address
 
@@ -24,7 +24,7 @@ interface ContractConfig {
 }
 
 // Re-export from config for backward compatibility
-export {UpgradableContracts, ContractAliases}
+export {UpgradableContracts, NonUpgradableContracts, ContractAliases}
 
 interface DeployUpgradableFunctionProps {
   hre: HardhatRuntimeEnvironment
@@ -124,8 +124,7 @@ export const deployUpgradable = async ({
     // Constructor: (address _logic, address initialOwner, bytes memory _data)
     // initialOwner becomes the owner of auto-created ProxyAdmin
     const proxyDeployResult = await deploy(proxyAlias, {
-      contract:
-        '@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol:TransparentUpgradeableProxy',
+      contract: '@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol:TransparentUpgradeableProxy',
       args: [implDeployment.address, owner, encodedInitializeCall],
       from: deployer,
       log: true,
@@ -330,28 +329,27 @@ export const updateParamIfNeeded = async (
 }
 
 /**
- * Helper to deploy a non-upgradeable contract
- * Used for PeggedToken and Treasury which don't use proxies
+ * Helper to deploy a non-upgradeable contract (PeggedToken, Treasury, oracle adapters).
  *
  * @param hre - Hardhat runtime environment
- * @param contractName - Name of the contract to deploy
+ * @param contractConfig - {alias, contract}: deployment name + Solidity artifact to deploy
  * @param args - Constructor arguments
  * @returns Deployed contract address
  */
 export const deployNonUpgradeable = async (
   hre: HardhatRuntimeEnvironment,
-  alias: string,
-  args: unknown[],
-  contractArtifact?: string,
+  contractConfig: ContractConfig,
+  args: unknown[]
 ): Promise<{address: string}> => {
   const {
     deployments: {deploy},
     getNamedAccounts,
   } = hre
   const {deployer} = await getNamedAccounts()
+  const {alias, contract} = contractConfig
 
   const result = await deploy(alias, {
-    contract: contractArtifact ?? alias,
+    contract,
     from: deployer,
     args,
     log: true,
