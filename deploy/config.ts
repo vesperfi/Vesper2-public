@@ -19,7 +19,7 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
   // Ethereum Mainnet
   1: {
     // Governance - UPDATE BEFORE MAINNET DEPLOYMENT
-    GOVERNOR: '0xE173b056eF552c7322040703dDfC1e0638A575d3',
+    GOVERNOR: '0x26D4333E2E5572A5609ddEDd65748F8F237042D9',
     GNOSIS_SAFE_ADDRESS: '0x0000000000000000000000000000000000000000',
 
     // Chainlink feeds

@@ -1,6 +1,8 @@
 .DS_STORE
 
 .claude/settings.local.json
+CLAUDE.md
+
 # ignores development broadcast logs
 !/broadcast
 /broadcast/*/31337/
