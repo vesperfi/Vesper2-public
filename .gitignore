@@ -36,6 +36,7 @@ coverage.json
 .idea
 
 deployments/localhost
+deployments/hardhat
 
 # Foundry
 forge-cache

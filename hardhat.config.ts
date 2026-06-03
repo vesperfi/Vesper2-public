@@ -19,8 +19,8 @@ dotenv.config()
 const accounts = process.env.PRIVATE_KEY
   ? [process.env.PRIVATE_KEY]
   : process.env.MNEMONIC
-    ? {mnemonic: process.env.MNEMONIC}
-    : undefined
+  ? {mnemonic: process.env.MNEMONIC}
+  : undefined
 const deployer = process.env.DEPLOYER || 0
 
 // Hardhat do not support adding chainId at runtime. Only way to set it in hardhat-config.js
@@ -53,6 +53,7 @@ const config: HardhatUserConfig = {
       chainId,
       deploy,
       hardfork: 'cancun',
+      initialBaseFeePerGas: 0,
       chains: {
         // See: https://hardhat.org/hardhat-network/docs/guides/forking-other-networks#using-a-custom-hardfork-history
         1923: {hardforkHistory: {cancun: 1}},
@@ -85,7 +86,7 @@ const config: HardhatUserConfig = {
   },
   namedAccounts: {
     deployer: {
-      default: 0, // First account from accounts array
+      default: deployer,
     },
   },
   contractSizer: {

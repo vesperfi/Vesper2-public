@@ -89,7 +89,7 @@ export const deployUpgradable = async ({
   implementationAddress?: string | undefined
 }> => {
   const {
-    deployments: {deploy, save, getOrNull, catchUnknownSigner},
+    deployments: {deploy, save, getOrNull, catchUnknownSigner, execute},
     getNamedAccounts,
     ethers,
   } = hre
@@ -177,27 +177,38 @@ export const deployUpgradable = async ({
     const proxyAdmin = await getProxyAdmin(hre, proxyDeployment.address)
     log(chalk.yellow(`  ProxyAdmin: ${proxyAdmin}`))
 
-    // Upgrade via ProxyAdmin.upgradeAndCall
-    const doUpgrade = async () => {
-      const proxyAdminContract = await ethers.getContractAt(
-        '@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol:ProxyAdmin',
-        proxyAdmin
+    // Upgrade via ProxyAdmin.upgradeAndCall, sent BY the ProxyAdmin owner. Use hardhat-deploy's
+    // `execute` (it honors the named `owner`, unlike raw ethers which would default to account[0])
+    const executeFn = () =>
+      execute(
+        proxyAdminAlias,
+        {from: owner, log: true},
+        'upgradeAndCall',
+        proxyDeployment!.address,
+        newImplAddress,
+        '0x'
       )
-      const tx = await proxyAdminContract.upgradeAndCall(proxyDeployment!.address, newImplAddress, '0x')
-      return tx.wait()
-    }
-
-    const multiSigTx = await catchUnknownSigner(doUpgrade, {log: true})
+    const multiSigTx = await catchUnknownSigner(executeFn, {log: true})
 
     if (multiSigTx) {
       if (force) {
         await executeForcedTxUsingMultiSig(hre, multiSigTx)
+        log(chalk.green(`  ✓ Upgraded ${alias} via multisig → ${newImplAddress}`))
       } else {
         await saveForMultiSigBatchExecution(multiSigTx)
+        log(
+          chalk.yellow(
+            `  ⧗ ${alias} upgrade QUEUED for the Safe batch — owner ${owner} can't sign here. ` +
+              `Confirm & execute the batch in the Safe to apply the upgrade on-chain, then re-run the deploy to ` +
+              `reconcile/continue (local record was updated optimistically).`
+          )
+        )
       }
+    } else {
+      log(chalk.green(`  ✓ Upgraded ${alias} → ${newImplAddress}`))
     }
 
-    // Update deployment files
+    // Update local deployment records to the new implementation.
     await save(proxyAlias, {
       ...proxyDeployment,
       implementation: newImplAddress,
@@ -209,7 +220,7 @@ export const deployUpgradable = async ({
       implementation: newImplAddress,
     })
   } else {
-    log(chalk.blue(`${alias} is already at latest implementation`))
+    log(chalk.blue(`${alias} is already at latest implementation (${newImplAddress})`))
   }
 
   return {
