@@ -131,7 +131,7 @@ contract StakingVaultTest is Test {
         vusd.approve(address(vault), 100 * UNIT);
         vault.deposit(100 * UNIT, alice);
 
-        // Try to withdraw - should fail
+        // Strict withdraw rejects non-whitelisted owner while cooldown is on
         vm.expectRevert(StakingVault.CooldownEnabled.selector);
         vault.withdraw(50 * UNIT, alice, alice);
         vm.stopPrank();
@@ -143,7 +143,7 @@ contract StakingVaultTest is Test {
         vusd.approve(address(vault), 100 * UNIT);
         vault.deposit(100 * UNIT, alice);
 
-        // Try to redeem - should fail
+        // Strict redeem rejects non-whitelisted owner while cooldown is on
         vm.expectRevert(StakingVault.CooldownEnabled.selector);
         vault.redeem(50 * UNIT, alice, alice);
         vm.stopPrank();
@@ -182,6 +182,307 @@ contract StakingVaultTest is Test {
         vm.stopPrank();
 
         assertEq(vusd.balanceOf(alice), 950 * UNIT);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                       INSTANT WITHDRAW WITH FEE
+    //////////////////////////////////////////////////////////////*/
+
+    function test_withdraw_withFee_success() public {
+        address collector = makeAddr("collector");
+
+        // Configure fee bypass: 1% fee, set collector
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100); // 1%
+        vault.updateFeeCollector(collector);
+        vm.stopPrank();
+
+        // Alice deposits
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        // Alice withdraws 50 (NET). Receiver gets exactly 50.
+        // Gross = 50 * 10000 / 9900 = 50.505050... UNIT (floored)
+        // Fee = gross - 50 = ~0.5050... UNIT
+        uint256 expectedGross = (50 * UNIT * 10_000) / 9_900;
+        uint256 expectedFee = expectedGross - 50 * UNIT;
+        uint256 shares = vault.withdrawWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+
+        // Receiver gets exactly the requested 50 (net)
+        assertEq(vusd.balanceOf(alice), 900 * UNIT + 50 * UNIT);
+        assertEq(vusd.balanceOf(collector), expectedFee);
+        // Shares burned cover the gross (1:1 ratio at this point)
+        assertEq(shares, expectedGross);
+        assertEq(vault.balanceOf(alice), 100 * UNIT - expectedGross);
+    }
+
+    function test_redeem_withFee_success() public {
+        address collector = makeAddr("collector");
+
+        // Configure fee bypass: 2% fee
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(200); // 2%
+        vault.updateFeeCollector(collector);
+        vm.stopPrank();
+
+        // Alice deposits
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        // Alice redeems 50 shares. At 1:1 gross assets = 50 UNIT, fee = 1 UNIT, net = 49 UNIT.
+        uint256 netAssets = vault.redeemWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+
+        uint256 expectedFee = (50 * UNIT * 200) / 10_000; // 1 UNIT
+        uint256 expectedNet = 50 * UNIT - expectedFee;
+        assertEq(netAssets, expectedNet);
+        assertEq(vusd.balanceOf(alice), 900 * UNIT + expectedNet);
+        assertEq(vusd.balanceOf(collector), expectedFee);
+        assertEq(vault.balanceOf(alice), 50 * UNIT);
+    }
+
+    function test_withdraw_withFee_revert_whenCollectorUnset() public {
+        // Fee set but no collector → WithdrawFeeNotSet
+        vm.prank(owner);
+        vault.updateWithdrawFee(100);
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        vm.expectRevert(StakingVault.WithdrawFeeNotSet.selector);
+        vault.withdrawWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    function test_redeem_withFee_revert_whenCollectorUnset() public {
+        // Fee set but no collector → WithdrawFeeNotSet
+        vm.prank(owner);
+        vault.updateWithdrawFee(100);
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        vm.expectRevert(StakingVault.WithdrawFeeNotSet.selector);
+        vault.redeemWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    function test_withdraw_withFee_revert_whenFeeZero() public {
+        // Strict cooldown: cooldown on, fee=0, collector set → still WithdrawFeeNotSet
+        address collector = makeAddr("collector");
+        vm.prank(owner);
+        vault.updateFeeCollector(collector);
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        vm.expectRevert(StakingVault.WithdrawFeeNotSet.selector);
+        vault.withdrawWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    function test_redeem_withFee_revert_whenFeeZero() public {
+        // Strict cooldown: cooldown on, fee=0, collector set → still WithdrawFeeNotSet
+        address collector = makeAddr("collector");
+        vm.prank(owner);
+        vault.updateFeeCollector(collector);
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        vm.expectRevert(StakingVault.WithdrawFeeNotSet.selector);
+        vault.redeemWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    function test_withdrawWithFee_revert_whenOwnerWhitelisted() public {
+        address collector = makeAddr("collector");
+
+        // Configure fee + collector, then whitelist alice
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100);
+        vault.updateFeeCollector(collector);
+        vault.updateInstantWithdrawWhitelist(alice, true);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        // Whitelisted owner must use `withdraw` (free) — withdrawWithFee reverts
+        vm.expectRevert(StakingVault.NoFeeApplicable.selector);
+        vault.withdrawWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    function test_withdrawWithFee_revert_whenCooldownDisabled() public {
+        address collector = makeAddr("collector");
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100);
+        vault.updateFeeCollector(collector);
+        vault.updateCooldownEnabled(false);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        // Cooldown off → everyone uses `withdraw` for free; withdrawWithFee reverts
+        vm.expectRevert(StakingVault.NoFeeApplicable.selector);
+        vault.withdrawWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    function test_redeem_withFee_emitsWithdrawFeeCharged() public {
+        address collector = makeAddr("collector");
+
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100);
+        vault.updateFeeCollector(collector);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+
+        uint256 expectedFee = (50 * UNIT * 100) / 10_000;
+        vm.expectEmit(true, true, true, true, address(vault));
+        emit StakingVault.WithdrawFeeCharged(alice, alice, collector, expectedFee);
+        vault.redeemWithFee(50 * UNIT, alice, alice);
+        vm.stopPrank();
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                         PREVIEW FEE HELPERS
+    //////////////////////////////////////////////////////////////*/
+
+    function test_previewRedeemWithFee_chargesFee_forNonWhitelisted() public {
+        address collector = makeAddr("collector");
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100); // 1%
+        vault.updateFeeCollector(collector);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        (uint256 previewedNet, uint256 previewedFee) = vault.previewRedeemWithFee(50 * UNIT, alice);
+        uint256 expectedFee = (50 * UNIT * 100) / 10_000;
+        assertEq(previewedFee, expectedFee);
+        assertEq(previewedNet, 50 * UNIT - expectedFee);
+
+        // Matches actual redeemWithFee outcome
+        vm.prank(alice);
+        uint256 actualNet = vault.redeemWithFee(50 * UNIT, alice, alice);
+        assertEq(actualNet, previewedNet);
+    }
+
+    function test_previewRedeemWithFee_revert_whenWhitelisted() public {
+        address collector = makeAddr("collector");
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100);
+        vault.updateFeeCollector(collector);
+        vault.updateInstantWithdrawWhitelist(alice, true);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        vm.expectRevert(StakingVault.NoFeeApplicable.selector);
+        vault.previewRedeemWithFee(50 * UNIT, alice);
+    }
+
+    function test_previewRedeemWithFee_revert_whenBypassNotAvailable() public {
+        // Strict cooldown: fee=0, collector unset → bypass not available
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        vm.expectRevert(StakingVault.WithdrawFeeNotSet.selector);
+        vault.previewRedeemWithFee(50 * UNIT, alice);
+    }
+
+    function test_previewRedeemWithFee_revert_whenCooldownDisabled() public {
+        vm.prank(owner);
+        vault.updateCooldownEnabled(false);
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        vm.expectRevert(StakingVault.NoFeeApplicable.selector);
+        vault.previewRedeemWithFee(50 * UNIT, alice);
+    }
+
+    function test_previewWithdrawWithFee_chargesFee_forNonWhitelisted() public {
+        address collector = makeAddr("collector");
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(200); // 2%
+        vault.updateFeeCollector(collector);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        // assets_ is the NET amount delivered to receiver. Gross = 50 * 10000/9800.
+        uint256 expectedGross = (50 * UNIT * 10_000) / 9_800;
+        uint256 expectedFee = expectedGross - 50 * UNIT;
+        (uint256 previewedShares, uint256 previewedFee) = vault.previewWithdrawWithFee(50 * UNIT, alice);
+        assertEq(previewedShares, expectedGross); // 1:1 ratio → shares == gross
+        assertEq(previewedFee, expectedFee);
+
+        // Matches actual withdrawWithFee outcome
+        uint256 collectorBefore = vusd.balanceOf(collector);
+        uint256 receiverBefore = vusd.balanceOf(alice);
+        vm.prank(alice);
+        uint256 actualShares = vault.withdrawWithFee(50 * UNIT, alice, alice);
+        assertEq(actualShares, previewedShares);
+        // Receiver always gets exactly the requested net
+        assertEq(vusd.balanceOf(alice) - receiverBefore, 50 * UNIT);
+        // Collector gets the fee (gross - net)
+        assertEq(vusd.balanceOf(collector) - collectorBefore, previewedFee);
+    }
+
+    function test_previewWithdrawWithFee_revert_whenWhitelisted() public {
+        address collector = makeAddr("collector");
+        vm.startPrank(owner);
+        vault.updateWithdrawFee(100);
+        vault.updateFeeCollector(collector);
+        vault.updateInstantWithdrawWhitelist(alice, true);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        vm.expectRevert(StakingVault.NoFeeApplicable.selector);
+        vault.previewWithdrawWithFee(50 * UNIT, alice);
+    }
+
+    function test_previewWithdrawWithFee_revert_whenBypassNotAvailable() public {
+        vm.startPrank(alice);
+        vusd.approve(address(vault), 100 * UNIT);
+        vault.deposit(100 * UNIT, alice);
+        vm.stopPrank();
+
+        vm.expectRevert(StakingVault.WithdrawFeeNotSet.selector);
+        vault.previewWithdrawWithFee(50 * UNIT, alice);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -228,7 +529,7 @@ contract StakingVaultTest is Test {
         vault.updateCooldownEnabled(false);
 
         vm.prank(alice);
-        vm.expectRevert(StakingVault.CooldownNotEnabled.selector);
+        vm.expectRevert(StakingVault.CooldownDisabled.selector);
         vault.requestRedeem(50 * UNIT, alice);
     }
 

@@ -31,6 +31,9 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     uint256 public constant MIN_COOLDOWN_DURATION = 1 days;
     uint256 public constant MAX_COOLDOWN_DURATION = 30 days;
 
+    uint256 public constant MAX_WITHDRAW_FEE = 10_00; // 10% in basis points
+    uint256 public constant BPS_DENOMINATOR = 100_00;
+
     /*//////////////////////////////////////////////////////////////
                            ERC-7201 STORAGE
     //////////////////////////////////////////////////////////////*/
@@ -46,6 +49,8 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         mapping(address account => bool whitelisted) instantWithdrawWhitelist;
         mapping(uint256 requestId => CooldownRequest request) cooldownRequests;
         mapping(address account => EnumerableSet.UintSet activeIds) activeRequestIds;
+        uint256 withdrawFee;
+        address feeCollector;
     }
 
     bytes32 private constant STAKING_VAULT_STORAGE_LOCATION =
@@ -55,11 +60,14 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
                                  ERRORS
     //////////////////////////////////////////////////////////////*/
 
+    error CooldownDisabled();
     error CooldownEnabled();
-    error CooldownNotEnabled();
+    error NoFeeApplicable();
+    error WithdrawFeeNotSet();
     error CooldownNotMatured(uint256 requestId, uint256 claimableAt);
     error InvalidCooldownDuration(uint256 duration, uint256 minDuration, uint256 maxDuration);
     error InvalidRequestId(uint256 requestId);
+    error InvalidWithdrawFee(uint256 fee, uint256 maxFee);
     error NotRequestOwner();
     error ZeroAddress();
     error ZeroAmount();
@@ -70,10 +78,15 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
 
     event CooldownDurationUpdated(uint256 previousDuration, uint256 newDuration);
     event CooldownEnabledUpdated(bool previousStatus, bool newStatus);
+    event FeeCollectorUpdated(address indexed previousCollector, address indexed newCollector);
     event InstantWithdrawWhitelistUpdated(address indexed account, bool status);
     event VaultRewardsUpdated(address indexed previousVaultRewards, address indexed newVaultRewards);
     event WithdrawCancelled(address indexed owner, uint256 indexed requestId, uint256 assets, uint256 shares);
     event WithdrawClaimed(address indexed owner, address indexed receiver, uint256 indexed requestId, uint256 assets);
+    event WithdrawFeeCharged(
+        address indexed owner, address indexed receiver, address indexed collector, uint256 feeAmount
+    );
+    event WithdrawFeeUpdated(uint256 previousFee, uint256 newFee);
     event WithdrawRequested(
         address indexed owner, uint256 indexed requestId, uint256 shares, uint256 assets, uint256 claimableAt
     );
@@ -198,13 +211,26 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         $.cooldownDuration = duration_;
     }
 
-    /// @notice Enable or disable cooldown for non-whitelisted users
-    /// @dev When disabled, all users can use instant withdraw/redeem
+    /// @notice Enable or disable the cooldown mechanism
+    /// @dev When disabled, all users (whitelisted or not) get free instant withdraw.
+    ///      When enabled, whitelisted users still bypass for free; non-whitelisted
+    ///      users either go through the cooldown path or pay the withdraw fee (if
+    ///      a fee + collector are configured).
     /// @param enabled_ The new cooldown enabled status
     function updateCooldownEnabled(bool enabled_) external onlyOwner {
         StakingVaultStorage storage $ = _getStakingVaultStorage();
         emit CooldownEnabledUpdated($.cooldownEnabled, enabled_);
         $.cooldownEnabled = enabled_;
+    }
+
+    /// @notice Update the address that receives withdraw fees
+    /// @dev Setting to address(0) disables the fee-bypass path. Non-whitelisted
+    ///      users will hit WithdrawFeeNotSet() and must use the cooldown path.
+    /// @param collector_ The new fee collector address
+    function updateFeeCollector(address collector_) external onlyOwner {
+        StakingVaultStorage storage $ = _getStakingVaultStorage();
+        emit FeeCollectorUpdated($.feeCollector, collector_);
+        $.feeCollector = collector_;
     }
 
     /// @notice Add or remove an address from the instant withdraw whitelist
@@ -229,6 +255,18 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         $.vaultRewards = vaultRewards_;
     }
 
+    /// @notice Update the withdraw fee charged when bypassing the cooldown
+    /// @dev Expressed in basis points (1 = 0.01%). Capped at MAX_WITHDRAW_FEE.
+    ///      Setting fee to 0 disables the fee-bypass path entirely; non-whitelisted
+    ///      users will hit WithdrawFeeNotSet() and must use the cooldown path.
+    /// @param fee_ The new withdraw fee in basis points
+    function updateWithdrawFee(uint256 fee_) external onlyOwner {
+        if (fee_ > MAX_WITHDRAW_FEE) revert InvalidWithdrawFee(fee_, MAX_WITHDRAW_FEE);
+        StakingVaultStorage storage $ = _getStakingVaultStorage();
+        emit WithdrawFeeUpdated($.withdrawFee, fee_);
+        $.withdrawFee = fee_;
+    }
+
     /// @notice Update the yield distributor address
     /// @dev Can be set to address(0) to disable yield distribution
     /// @param distributor_ The new yield distributor address
@@ -250,6 +288,11 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     /// @inheritdoc IStakingVault
     function cooldownEnabled() external view returns (bool) {
         return _getStakingVaultStorage().cooldownEnabled;
+    }
+
+    /// @inheritdoc IStakingVault
+    function feeCollector() external view returns (address) {
+        return _getStakingVaultStorage().feeCollector;
     }
 
     /// @inheritdoc IStakingVault
@@ -351,6 +394,11 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     }
 
     /// @inheritdoc IStakingVault
+    function withdrawFee() external view returns (uint256) {
+        return _getStakingVaultStorage().withdrawFee;
+    }
+
+    /// @inheritdoc IStakingVault
     function yieldDistributor() external view returns (address) {
         return _getStakingVaultStorage().yieldDistributor;
     }
@@ -391,13 +439,15 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         return super.mint(shares_, receiver_);
     }
 
-    /// @notice Redeem vault shares for assets (instant withdrawal)
+    /// @notice Redeem vault shares for assets (strict ERC-4626 instant withdrawal)
     /// @dev Only available when cooldown is disabled or owner is whitelisted.
-    ///      Pulls pending yield before redeem. Protected against reentrancy.
+    ///      For non-whitelisted owners while cooldown is enabled, reverts
+    ///      CooldownEnabled() — the caller should either use the cooldown path
+    ///      (requestRedeem + claimWithdraw) or the explicit redeemWithFee.
     /// @param shares_ The amount of vault shares to redeem
     /// @param receiver_ The address to receive the assets
     /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
-    /// @return assets The amount of assets withdrawn
+    /// @return assets The amount of assets sent to the receiver
     function redeem(uint256 shares_, address receiver_, address owner_)
         public
         override(ERC4626Upgradeable, IERC4626)
@@ -409,10 +459,36 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         return super.redeem(shares_, receiver_, owner_);
     }
 
-    /// @notice Withdraw exact amount of assets (instant withdrawal)
+    /// @notice Redeem vault shares for assets, paying the withdraw fee to bypass cooldown
+    /// @dev Explicit fee path — always charges the fee. Reverts NoFeeApplicable()
+    ///      if the owner could already redeem for free (whitelisted or cooldown
+    ///      disabled). Reverts WithdrawFeeNotSet() if the bypass is not configured.
+    /// @param shares_ The amount of vault shares to redeem
+    /// @param receiver_ The address to receive the assets
+    /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
+    /// @return netAssets The amount of assets sent to the receiver (net of fee)
+    function redeemWithFee(uint256 shares_, address receiver_, address owner_)
+        external
+        nonReentrant
+        returns (uint256 netAssets)
+    {
+        if (_canInstantWithdraw(owner_)) revert NoFeeApplicable();
+        _pullYield();
+
+        (uint256 _feeBps, address _collector) = _requireFeeConfig();
+        uint256 _grossAssets = previewRedeem(shares_);
+        uint256 _feeAmount = (_grossAssets * _feeBps) / BPS_DENOMINATOR;
+        netAssets = _grossAssets - _feeAmount;
+
+        _executeWithdrawWithFee(_grossAssets, netAssets, shares_, _feeAmount, receiver_, owner_, _collector);
+    }
+
+    /// @notice Withdraw assets (strict ERC-4626 instant withdrawal)
     /// @dev Only available when cooldown is disabled or owner is whitelisted.
-    ///      Pulls pending yield before withdraw. Protected against reentrancy.
-    /// @param assets_ The exact amount of assets to withdraw
+    ///      Delivers exactly `assets_` to the receiver. For non-whitelisted owners
+    ///      while cooldown is enabled, reverts CooldownEnabled() — the caller
+    ///      should either use the cooldown path or the explicit withdrawWithFee.
+    /// @param assets_ The amount of assets to withdraw from the vault
     /// @param receiver_ The address to receive the assets
     /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
     /// @return shares The amount of vault shares burned
@@ -427,9 +503,82 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         return super.withdraw(assets_, receiver_, owner_);
     }
 
+    /// @notice Withdraw assets, paying the withdraw fee to bypass cooldown
+    /// @dev Explicit fee path — always charges the fee. ERC-4626-compliant
+    ///      semantics: receiver gets exactly `assets_`. The owner burns shares
+    ///      for the grossed-up amount (gross = assets_ * BPS / (BPS - feeBps));
+    ///      the difference goes to the fee collector in the underlying asset.
+    ///      Reverts NoFeeApplicable() if the owner could already withdraw for
+    ///      free, or WithdrawFeeNotSet() if the bypass is not configured.
+    /// @param assets_ The exact net assets to deliver to the receiver
+    /// @param receiver_ The address to receive the assets
+    /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
+    /// @return shares The amount of vault shares burned (gross-up included)
+    function withdrawWithFee(uint256 assets_, address receiver_, address owner_)
+        external
+        nonReentrant
+        returns (uint256 shares)
+    {
+        if (_canInstantWithdraw(owner_)) revert NoFeeApplicable();
+        _pullYield();
+
+        (uint256 _feeBps, address _collector) = _requireFeeConfig();
+        uint256 _grossAssets = (assets_ * BPS_DENOMINATOR) / (BPS_DENOMINATOR - _feeBps);
+        uint256 _feeAmount = _grossAssets - assets_;
+        shares = previewWithdraw(_grossAssets);
+
+        _executeWithdrawWithFee(_grossAssets, assets_, shares, _feeAmount, receiver_, owner_, _collector);
+    }
+
     /*//////////////////////////////////////////////////////////////
                     PUBLIC VIEW FUNCTIONS
     //////////////////////////////////////////////////////////////*/
+
+    /// @notice Preview `redeemWithFee(shares_, _, owner_)`
+    /// @dev Mirrors redeemWithFee exactly: reverts NoFeeApplicable() if owner
+    ///      can already redeem for free, and WithdrawFeeNotSet() if the bypass
+    ///      is not configured.
+    /// @param shares_ The shares the caller plans to redeem
+    /// @param owner_ The shares owner whose status determines whether the fee applies
+    /// @return assets The net assets the receiver would actually get
+    /// @return fee The fee that would be routed to the fee collector — denominated
+    ///         in the underlying asset (not in shares)
+    function previewRedeemWithFee(uint256 shares_, address owner_)
+        external
+        view
+        returns (uint256 assets, uint256 fee)
+    {
+        if (_canInstantWithdraw(owner_)) revert NoFeeApplicable();
+        (uint256 _feeBps,) = _requireFeeConfig();
+
+        uint256 _gross = previewRedeem(shares_);
+        fee = (_gross * _feeBps) / BPS_DENOMINATOR;
+        assets = _gross - fee;
+    }
+
+    /// @notice Preview `withdrawWithFee(assets_, _, owner_)`
+    /// @dev `assets_` is the NET amount the receiver would get; the returned
+    ///      `shares` covers the grossed-up amount leaving the vault. Mirrors
+    ///      withdrawWithFee exactly: reverts NoFeeApplicable() if owner can
+    ///      already withdraw for free, and WithdrawFeeNotSet() if the bypass
+    ///      is not configured.
+    /// @param assets_ The net assets the caller plans to deliver to the receiver
+    /// @param owner_ The shares owner whose status determines whether the fee applies
+    /// @return shares The shares that would be burned from the owner
+    /// @return fee The fee that would be routed to the fee collector — denominated
+    ///         in the underlying asset (not in shares)
+    function previewWithdrawWithFee(uint256 assets_, address owner_)
+        external
+        view
+        returns (uint256 shares, uint256 fee)
+    {
+        if (_canInstantWithdraw(owner_)) revert NoFeeApplicable();
+        (uint256 _feeBps,) = _requireFeeConfig();
+
+        uint256 _gross = (assets_ * BPS_DENOMINATOR) / (BPS_DENOMINATOR - _feeBps);
+        fee = _gross - assets_;
+        shares = previewWithdraw(_gross);
+    }
 
     /// @notice Get total assets available for yield (excludes assets in cooldown)
     /// @dev Assets in cooldown are locked and do not earn yield, so they are excluded
@@ -491,7 +640,7 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     function _createRequest(uint256 assets_, uint256 shares_, address owner_) internal returns (uint256 requestId_) {
         if (assets_ == 0 || shares_ == 0) revert ZeroAmount();
         StakingVaultStorage storage $ = _getStakingVaultStorage();
-        if (!$.cooldownEnabled) revert CooldownNotEnabled();
+        if (!$.cooldownEnabled) revert CooldownDisabled();
         if (msg.sender != owner_) {
             _spendAllowance(owner_, msg.sender, shares_);
         }
@@ -510,6 +659,40 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         $.activeRequestIds[owner_].add(requestId_);
 
         emit WithdrawRequested(owner_, requestId_, shares_, assets_, _claimableAt);
+    }
+
+    /// @notice Core burn + split-transfer used by both fee-bypass paths
+    /// @dev Spends allowance, burns `shares_`, sends `feeAmount_` to collector,
+    ///      sends `netAssets_` to receiver. Assumes the caller has validated
+    ///      the fee config and computed grossAssets_ / netAssets_ / feeAmount_.
+    /// @param grossAssets_ The total assets leaving the vault (fee + net)
+    /// @param netAssets_ The assets delivered to the receiver
+    /// @param shares_ The shares to burn from owner
+    /// @param feeAmount_ The fee assets routed to the collector (grossAssets_ - netAssets_)
+    function _executeWithdrawWithFee(
+        uint256 grossAssets_,
+        uint256 netAssets_,
+        uint256 shares_,
+        uint256 feeAmount_,
+        address receiver_,
+        address owner_,
+        address collector_
+    ) internal {
+        if (grossAssets_ == 0 || shares_ == 0) revert ZeroAmount();
+
+        if (msg.sender != owner_) {
+            _spendAllowance(owner_, msg.sender, shares_);
+        }
+
+        _burn(owner_, shares_);
+
+        if (feeAmount_ > 0) {
+            IERC20(asset()).safeTransfer(collector_, feeAmount_);
+        }
+        IERC20(asset()).safeTransfer(receiver_, netAssets_);
+
+        emit Withdraw(msg.sender, receiver_, owner_, grossAssets_, shares_);
+        emit WithdrawFeeCharged(owner_, receiver_, collector_, feeAmount_);
     }
 
     /// @notice Pull pending yield from the yield distributor
@@ -567,13 +750,28 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
                      INTERNAL VIEW FUNCTIONS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Check if an account can perform instant withdrawal
-    /// @dev Returns true if cooldown is disabled or account is whitelisted
+    /// @notice Check if an account can perform a free instant withdrawal
+    /// @dev Returns true if cooldown is disabled or account is whitelisted.
+    ///      Non-whitelisted users go through the fee path (if configured) or
+    ///      must use the cooldown path when cooldown is enabled.
     /// @param account_ The account to check
-    /// @return True if the account can withdraw instantly
+    /// @return True if the account can withdraw instantly without paying a fee
     function _canInstantWithdraw(address account_) internal view returns (bool) {
         StakingVaultStorage storage $ = _getStakingVaultStorage();
         return !$.cooldownEnabled || $.instantWithdrawWhitelist[account_];
+    }
+
+    /// @notice Read and validate the fee-bypass configuration
+    /// @dev Reverts WithdrawFeeNotSet() if either withdrawFee == 0 or
+    ///      feeCollector == address(0). Shared by the preview helpers and the
+    ///      withdrawWithFee/redeemWithFee internal helpers.
+    /// @return feeBps The configured fee in basis points (guaranteed > 0)
+    /// @return collector The configured fee collector (guaranteed != address(0))
+    function _requireFeeConfig() internal view returns (uint256 feeBps, address collector) {
+        StakingVaultStorage storage $ = _getStakingVaultStorage();
+        feeBps = $.withdrawFee;
+        collector = $.feeCollector;
+        if (feeBps == 0 || collector == address(0)) revert WithdrawFeeNotSet();
     }
 
     /*//////////////////////////////////////////////////////////////

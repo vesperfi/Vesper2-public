@@ -147,8 +147,6 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         $.peggedTokenDecimals = IERC20Metadata(peggedToken_).decimals();
         $.name = string.concat(IERC20Metadata(peggedToken_).symbol(), "-Gateway");
 
-        // Initialize withdrawal delay settings
-        $.withdrawalDelayEnabled = true; // Enabled by default
         if (initialWithdrawalDelay_ == 0 || initialWithdrawalDelay_ > MAX_WITHDRAWAL_DELAY) {
             revert InvalidWithdrawalDelay();
         }

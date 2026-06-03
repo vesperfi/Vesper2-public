@@ -43,6 +43,10 @@ interface IStakingVault is IERC4626 {
     /// @return True if cooldown is enabled
     function cooldownEnabled() external view returns (bool);
 
+    /// @notice Get the address that receives withdraw fees
+    /// @return The fee collector address (address(0) disables the fee-bypass path)
+    function feeCollector() external view returns (address);
+
     /// @notice Get all active request IDs for an account
     /// @param account_ The account to query
     /// @return requestIds Array of active request IDs
@@ -81,6 +85,35 @@ interface IStakingVault is IERC4626 {
     /// @return The next request ID that will be assigned
     function nextRequestId() external view returns (uint256);
 
+    /// @notice Preview redeemWithFee
+    /// @param shares_ The shares the caller plans to redeem
+    /// @param owner_ The shares owner whose status determines whether the fee applies
+    /// @return assets The net assets the receiver would actually get
+    /// @return fee The fee that would be routed to the collector (in the underlying asset)
+    function previewRedeemWithFee(uint256 shares_, address owner_)
+        external
+        view
+        returns (uint256 assets, uint256 fee);
+
+    /// @notice Preview withdrawWithFee
+    /// @dev `assets_` is the NET amount delivered to the receiver; `shares` covers
+    ///      the grossed-up amount (assets_ + fee).
+    /// @param assets_ The net assets the caller plans to deliver to the receiver
+    /// @param owner_ The shares owner whose status determines whether the fee applies
+    /// @return shares The shares that would be burned from the owner
+    /// @return fee The fee that would be routed to the collector (in the underlying asset)
+    function previewWithdrawWithFee(uint256 assets_, address owner_)
+        external
+        view
+        returns (uint256 shares, uint256 fee);
+
+    /// @notice Redeem shares paying the withdraw fee to bypass cooldown
+    /// @param shares_ The amount of shares to redeem
+    /// @param receiver_ The address to receive the assets
+    /// @param owner_ The owner of the shares
+    /// @return assets The amount of assets sent to the receiver (net of fee, if any)
+    function redeemWithFee(uint256 shares_, address receiver_, address owner_) external returns (uint256 assets);
+
     /// @notice Request a redemption with cooldown (specify shares to burn)
     /// @param shares_ The amount of shares to redeem
     /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
@@ -107,6 +140,10 @@ interface IStakingVault is IERC4626 {
     /// @param enabled_ The new cooldown enabled status
     function updateCooldownEnabled(bool enabled_) external;
 
+    /// @notice Update the address that receives withdraw fees
+    /// @param collector_ The new fee collector address
+    function updateFeeCollector(address collector_) external;
+
     /// @notice Update instant withdraw whitelist status for an account
     /// @param account_ The account to update
     /// @param status_ The new whitelist status
@@ -116,6 +153,10 @@ interface IStakingVault is IERC4626 {
     /// @param vaultRewards_ The new vault rewards address
     function updateVaultRewards(address vaultRewards_) external;
 
+    /// @notice Update the withdraw fee charged when bypassing the cooldown
+    /// @param fee_ The new withdraw fee in basis points
+    function updateWithdrawFee(uint256 fee_) external;
+
     /// @notice Update the yield distributor address
     /// @param distributor_ The new yield distributor address
     function updateYieldDistributor(address distributor_) external;
@@ -123,6 +164,17 @@ interface IStakingVault is IERC4626 {
     /// @notice Get the vault rewards contract address
     /// @return The vault rewards address
     function vaultRewards() external view returns (address);
+
+    /// @notice Get the withdraw fee charged when bypassing the cooldown
+    /// @return The withdraw fee in basis points
+    function withdrawFee() external view returns (uint256);
+
+    /// @notice Withdraw assets paying the withdraw fee to bypass cooldown
+    /// @param assets_ The gross assets to withdraw (receiver gets `assets_ - fee`)
+    /// @param receiver_ The address to receive the (net) assets
+    /// @param owner_ The owner of the shares
+    /// @return shares The amount of vault shares burned
+    function withdrawWithFee(uint256 assets_, address receiver_, address owner_) external returns (uint256 shares);
 
     /// @notice Get the yield distributor address
     /// @return The yield distributor address
