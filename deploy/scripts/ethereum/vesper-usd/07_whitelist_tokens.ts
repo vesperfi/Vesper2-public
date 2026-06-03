@@ -14,7 +14,7 @@ const WHITELIST_TOKENS = [
   {
     name: 'USDC',
     token: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
-    vault: '', // TODO(yield-vault): add before deployment
+    vault: '0x3aEd4dd0b5ba616156Fa352274670c18D2Ec2A81', // Vesper Whitelisted Vault USDC
     stalePeriod: TWENTY_FOUR_HOURS,
   },
 ]
