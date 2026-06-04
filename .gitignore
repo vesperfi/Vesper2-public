@@ -1,6 +1,8 @@
 .DS_STORE
 
 .claude/settings.local.json
+CLAUDE.md
+
 # ignores development broadcast logs
 !/broadcast
 /broadcast/*/31337/
@@ -34,6 +36,7 @@ coverage.json
 .idea
 
 deployments/localhost
+deployments/hardhat
 
 # Foundry
 forge-cache

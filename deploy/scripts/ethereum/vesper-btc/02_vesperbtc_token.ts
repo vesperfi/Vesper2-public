@@ -1,6 +1,6 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployNonUpgradeable, ContractAliases} from '../../../helpers'
+import {deployNonUpgradeable, ContractAliases, NonUpgradableContracts} from '../../../helpers'
 import {VesperBTCConfig} from '../../../config'
 import Address from '../../../helpers/address'
 
@@ -20,12 +20,11 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
 
   const owner = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
-  await deployNonUpgradeable(
-    hre,
-    VesperBTC,
-    [VesperBTCConfig.name, VesperBTCConfig.symbol, owner],
-    'PeggedToken' // artifact name
-  )
+  await deployNonUpgradeable(hre, NonUpgradableContracts.VesperBTC, [
+    VesperBTCConfig.name,
+    VesperBTCConfig.symbol,
+    owner,
+  ])
 }
 
 func.tags = [VesperBTC]

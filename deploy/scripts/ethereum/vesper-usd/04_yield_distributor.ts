@@ -1,9 +1,9 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../helpers'
-import Address from '../../helpers/address'
+import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../../helpers'
+import Address from '../../../helpers/address'
 
-const {PeggedToken, StakingVault, YieldDistributor} = ContractAliases
+const {VesperUSD, SVesperUSD, VesperUSDYieldDistributor} = ContractAliases
 
 /**
  * Deploy YieldDistributor - UPGRADEABLE
@@ -12,12 +12,12 @@ const {PeggedToken, StakingVault, YieldDistributor} = ContractAliases
  * Uses the default OZ v5 ProxyAdmin (auto-created by the proxy, owned by GOVERNOR).
  *
  * Initialize args:
- * - asset_: Address of the asset token to distribute (PeggedToken/VesperUSD)
- * - vault_: Address of the StakingVault (sVesperUSD) that receives yield
+ * - asset_: Address of the asset token to distribute (PeggedToken/USDv)
+ * - vault_: Address of the StakingVault (sUSDv) that receives yield
  * - admin_: GOVERNOR (multisig) or deployer on local networks
  *
  * The YieldDistributor:
- * - Gradually drips yield to sVesperUSD vault over 7 days (default)
+ * - Gradually drips yield to sUSDv vault over 7 days (default)
  * - Prevents sandwich attacks on yield distribution
  * - Uses AccessControlDefaultAdminRulesUpgradeable with 3-day delay
  * - Has DISTRIBUTOR_ROLE for calling distribute()
@@ -33,26 +33,24 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {deployer} = await getNamedAccounts()
 
   // Get deployed contract addresses
-  const {address: peggedTokenAddress} = await get(PeggedToken)
-  const {address: stakingVaultAddress} = await get(StakingVault)
+  const {address: vesperUSDAddress} = await get(VesperUSD)
+  const {address: sVesperUSDAddress} = await get(SVesperUSD)
 
   // Use deployer as admin on local networks, GOVERNOR on production
-  const admin = ['hardhat', 'localhost'].includes(hre.network.name)
-    ? deployer
-    : Address.GOVERNOR || deployer
+  const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
   await deployUpgradable({
     hre,
-    contractConfig: UpgradableContracts.YieldDistributor,
+    contractConfig: UpgradableContracts.VesperUSDYieldDistributor,
     initializeArgs: [
-      peggedTokenAddress, // asset_
-      stakingVaultAddress, // vault_
+      vesperUSDAddress, // asset_
+      sVesperUSDAddress, // vault_
       admin, // admin_
     ],
   })
 }
 
-func.tags = [YieldDistributor]
-func.dependencies = [PeggedToken, StakingVault]
+func.tags = [VesperUSDYieldDistributor]
+func.dependencies = [VesperUSD, SVesperUSD]
 
 export default func

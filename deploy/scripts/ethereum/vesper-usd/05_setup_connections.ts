@@ -1,8 +1,8 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {updateParamIfNeeded, ContractAliases} from '../../helpers'
+import {updateParamIfNeeded, ContractAliases} from '../../../helpers'
 
-const {PeggedToken, Treasury, Gateway, StakingVault, YieldDistributor} = ContractAliases
+const {VesperUSD, VesperUSDTreasury, VesperUSDGateway, SVesperUSD, VesperUSDYieldDistributor} = ContractAliases
 
 /**
  * Setup contract connections and cross-references
@@ -20,13 +20,13 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {get} = deployments
 
   // Get all deployed contract addresses
-  const {address: treasuryAddress} = await get(Treasury)
-  const {address: gatewayAddress} = await get(Gateway)
-  const {address: yieldDistributorAddress} = await get(YieldDistributor)
+  const {address: treasuryAddress} = await get(VesperUSDTreasury)
+  const {address: gatewayAddress} = await get(VesperUSDGateway)
+  const {address: yieldDistributorAddress} = await get(VesperUSDYieldDistributor)
 
   // 1. Set Treasury on PeggedToken (must be done before setting Gateway)
   await updateParamIfNeeded(hre, {
-    contractAlias: PeggedToken,
+    contractAlias: VesperUSD,
     readMethod: 'treasury',
     writeMethod: 'updateTreasury',
     writeArgs: [treasuryAddress],
@@ -34,7 +34,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
 
   // 2. Set Gateway on PeggedToken (requires Treasury to be set first)
   await updateParamIfNeeded(hre, {
-    contractAlias: PeggedToken,
+    contractAlias: VesperUSD,
     readMethod: 'gateway',
     writeMethod: 'updateGateway',
     writeArgs: [gatewayAddress],
@@ -42,7 +42,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
 
   // 3. Set YieldDistributor on StakingVault
   await updateParamIfNeeded(hre, {
-    contractAlias: StakingVault,
+    contractAlias: SVesperUSD,
     readMethod: 'yieldDistributor',
     writeMethod: 'updateYieldDistributor',
     writeArgs: [yieldDistributorAddress],
@@ -50,6 +50,6 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
 }
 
 func.tags = ['SetupConnections']
-func.dependencies = [PeggedToken, Treasury, Gateway, StakingVault, YieldDistributor]
+func.dependencies = [VesperUSD, VesperUSDTreasury, VesperUSDGateway, SVesperUSD, VesperUSDYieldDistributor]
 
 export default func

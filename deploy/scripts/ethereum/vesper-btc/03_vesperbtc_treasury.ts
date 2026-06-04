@@ -1,6 +1,6 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployNonUpgradeable, ContractAliases} from '../../../helpers'
+import {deployNonUpgradeable, ContractAliases, NonUpgradableContracts} from '../../../helpers'
 import Address from '../../../helpers/address'
 
 const {VesperBTC, VesperBTCTreasury} = ContractAliases
@@ -20,7 +20,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {address: VesperBTCAddress} = await get(VesperBTC)
   const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
-  await deployNonUpgradeable(hre, VesperBTCTreasury, [VesperBTCAddress, admin], 'Treasury')
+  await deployNonUpgradeable(hre, NonUpgradableContracts.VesperBTCTreasury, [VesperBTCAddress, admin])
 }
 
 func.tags = [VesperBTCTreasury]

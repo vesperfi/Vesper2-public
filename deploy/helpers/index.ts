@@ -3,7 +3,7 @@ import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {Deployment} from 'hardhat-deploy/types'
 import Address from './address'
 import {executeForcedTxUsingMultiSig, saveForMultiSigBatchExecution} from './gnosis-safe'
-import {UpgradableContracts, ContractAliases} from '../config'
+import {UpgradableContracts, NonUpgradableContracts, ContractAliases} from '../config'
 
 const {GOVERNOR} = Address
 
@@ -24,7 +24,7 @@ interface ContractConfig {
 }
 
 // Re-export from config for backward compatibility
-export {UpgradableContracts, ContractAliases}
+export {UpgradableContracts, NonUpgradableContracts, ContractAliases}
 
 interface DeployUpgradableFunctionProps {
   hre: HardhatRuntimeEnvironment
@@ -89,7 +89,7 @@ export const deployUpgradable = async ({
   implementationAddress?: string | undefined
 }> => {
   const {
-    deployments: {deploy, save, getOrNull, catchUnknownSigner},
+    deployments: {deploy, save, getOrNull, catchUnknownSigner, execute},
     getNamedAccounts,
     ethers,
   } = hre
@@ -124,8 +124,7 @@ export const deployUpgradable = async ({
     // Constructor: (address _logic, address initialOwner, bytes memory _data)
     // initialOwner becomes the owner of auto-created ProxyAdmin
     const proxyDeployResult = await deploy(proxyAlias, {
-      contract:
-        '@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol:TransparentUpgradeableProxy',
+      contract: '@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol:TransparentUpgradeableProxy',
       args: [implDeployment.address, owner, encodedInitializeCall],
       from: deployer,
       log: true,
@@ -178,27 +177,38 @@ export const deployUpgradable = async ({
     const proxyAdmin = await getProxyAdmin(hre, proxyDeployment.address)
     log(chalk.yellow(`  ProxyAdmin: ${proxyAdmin}`))
 
-    // Upgrade via ProxyAdmin.upgradeAndCall
-    const doUpgrade = async () => {
-      const proxyAdminContract = await ethers.getContractAt(
-        '@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol:ProxyAdmin',
-        proxyAdmin
+    // Upgrade via ProxyAdmin.upgradeAndCall, sent BY the ProxyAdmin owner. Use hardhat-deploy's
+    // `execute` (it honors the named `owner`, unlike raw ethers which would default to account[0])
+    const executeFn = () =>
+      execute(
+        proxyAdminAlias,
+        {from: owner, log: true},
+        'upgradeAndCall',
+        proxyDeployment!.address,
+        newImplAddress,
+        '0x'
       )
-      const tx = await proxyAdminContract.upgradeAndCall(proxyDeployment!.address, newImplAddress, '0x')
-      return tx.wait()
-    }
-
-    const multiSigTx = await catchUnknownSigner(doUpgrade, {log: true})
+    const multiSigTx = await catchUnknownSigner(executeFn, {log: true})
 
     if (multiSigTx) {
       if (force) {
         await executeForcedTxUsingMultiSig(hre, multiSigTx)
+        log(chalk.green(`  ✓ Upgraded ${alias} via multisig → ${newImplAddress}`))
       } else {
         await saveForMultiSigBatchExecution(multiSigTx)
+        log(
+          chalk.yellow(
+            `  ⧗ ${alias} upgrade QUEUED for the Safe batch — owner ${owner} can't sign here. ` +
+              `Confirm & execute the batch in the Safe to apply the upgrade on-chain, then re-run the deploy to ` +
+              `reconcile/continue (local record was updated optimistically).`
+          )
+        )
       }
+    } else {
+      log(chalk.green(`  ✓ Upgraded ${alias} → ${newImplAddress}`))
     }
 
-    // Update deployment files
+    // Update local deployment records to the new implementation.
     await save(proxyAlias, {
       ...proxyDeployment,
       implementation: newImplAddress,
@@ -210,7 +220,7 @@ export const deployUpgradable = async ({
       implementation: newImplAddress,
     })
   } else {
-    log(chalk.blue(`${alias} is already at latest implementation`))
+    log(chalk.blue(`${alias} is already at latest implementation (${newImplAddress})`))
   }
 
   return {
@@ -330,28 +340,27 @@ export const updateParamIfNeeded = async (
 }
 
 /**
- * Helper to deploy a non-upgradeable contract
- * Used for PeggedToken and Treasury which don't use proxies
+ * Helper to deploy a non-upgradeable contract (PeggedToken, Treasury, oracle adapters).
  *
  * @param hre - Hardhat runtime environment
- * @param contractName - Name of the contract to deploy
+ * @param contractConfig - {alias, contract}: deployment name + Solidity artifact to deploy
  * @param args - Constructor arguments
  * @returns Deployed contract address
  */
 export const deployNonUpgradeable = async (
   hre: HardhatRuntimeEnvironment,
-  alias: string,
-  args: unknown[],
-  contractArtifact?: string,
+  contractConfig: ContractConfig,
+  args: unknown[]
 ): Promise<{address: string}> => {
   const {
     deployments: {deploy},
     getNamedAccounts,
   } = hre
   const {deployer} = await getNamedAccounts()
+  const {alias, contract} = contractConfig
 
   const result = await deploy(alias, {
-    contract: contractArtifact ?? alias,
+    contract,
     from: deployer,
     args,
     log: true,
