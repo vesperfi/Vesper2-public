@@ -54,6 +54,11 @@ contract GatewayTest is Test {
         treasury.addToWhitelist(token, address(mockVault), address(mockOracle), 1 hours);
         treasury.grantRole(treasury.UMM_ROLE(), owner);
         vm.stopPrank();
+
+        // Withdrawal delay is disabled by default after Gateway.initialize.
+        // Enable it here so the cooldown-path tests below have something to exercise;
+        // tests that need it off call setWithdrawalDelayEnabled(false) explicitly.
+        gateway.setWithdrawalDelayEnabled(true);
     }
 
     function mintPeggedToken(address user, uint256 VesperUSDAmount) internal returns (uint256) {
@@ -1437,8 +1442,8 @@ contract GatewayTest is Test {
     }
 
     function test_setWithdrawalDelayEnabled() public {
-        // Initial state is enabled
-        assertTrue(gateway.withdrawalDelayEnabled(), "Should be enabled initially");
+        // Enabled by setUp (contract default is disabled — see test_initialize_withdrawalDelayDisabledByDefault)
+        assertTrue(gateway.withdrawalDelayEnabled(), "Should be enabled after setUp");
 
         vm.expectEmit(false, false, false, true);
         emit Gateway.WithdrawalDelayEnabled(false);
@@ -1454,10 +1459,21 @@ contract GatewayTest is Test {
     }
 
     function test_setWithdrawalDelayEnabled_idempotent() public {
-        // Setting to same value should not change state
-        assertTrue(gateway.withdrawalDelayEnabled(), "Should be enabled initially");
+        // Enabled by setUp; setting to same value should not change state
+        assertTrue(gateway.withdrawalDelayEnabled(), "Should be enabled after setUp");
         gateway.setWithdrawalDelayEnabled(true);
         assertTrue(gateway.withdrawalDelayEnabled(), "Should still be enabled");
+    }
+
+    function test_initialize_withdrawalDelayDisabledByDefault() public {
+        // Deploy a fresh proxy and confirm the contract default state is disabled
+        Gateway freshImpl = new Gateway();
+        bytes memory freshInit =
+            abi.encodeWithSelector(Gateway.initialize.selector, address(VesperUSD), type(uint256).max, 7 days);
+        ERC1967Proxy freshProxy = new ERC1967Proxy(address(freshImpl), freshInit);
+        Gateway fresh = Gateway(address(freshProxy));
+
+        assertFalse(fresh.withdrawalDelayEnabled(), "Default initial state should be disabled");
     }
 
     function test_setWithdrawalDelayEnabled_revertIfNotMaintainerRole() public {
