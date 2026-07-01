@@ -33,6 +33,10 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
     VESPER_VAULT_WBTC: '0x30c410D92e54B2b492D725D6CEBed98891817C91',
     VESPER_VAULT_CBBTC: '0xD954d72D885f8409bCBe3f15ad2fc3EcA4a5Ba33',
     VESPER_VAULT_HemiBTC: '0x54b8a87c9f85Dd2515CaAE1fad2dd85199900076',
+
+    // VesperETH (ETHv) — WETH collateral, priced 1:1 with ETH via FixedPriceFeedAdapter
+    WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    VESPER_VAULT_WETH: '0x0000000000000000000000000000000000000000',
   },
 
   // Hardhat local network - mirrors mainnet for fork testing
@@ -52,6 +56,10 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
     VESPER_VAULT_WBTC: '0x30c410D92e54B2b492D725D6CEBed98891817C91',
     VESPER_VAULT_CBBTC: '0xD954d72D885f8409bCBe3f15ad2fc3EcA4a5Ba33',
     VESPER_VAULT_HemiBTC: '0x54b8a87c9f85Dd2515CaAE1fad2dd85199900076',
+
+    // VesperETH (ETHv) — WETH collateral, priced 1:1 with ETH via FixedPriceFeedAdapter
+    WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    VESPER_VAULT_WETH: '0x0000000000000000000000000000000000000000',
   },
 }
 
@@ -96,6 +104,27 @@ export const VesperBTCConfig = {
 }
 
 // =============================================================================
+// VESPER ETH (ETHv) TOKEN CONFIGURATION
+// =============================================================================
+
+export const VesperETHConfig = {
+  name: 'Vesper ETH',
+  symbol: 'ETHv',
+}
+
+// =============================================================================
+// WETH PRICE FEED CONFIGURATION
+// =============================================================================
+
+// ETHv launches with WETH as the only collateral and prices it at a hardcoded
+// 1.0 (FixedPriceFeedAdapter), making ETHv a 1:1 yield-bearing WETH wrapper.
+export const WethPriceFeedConfig = {
+  price: '100000000', // 1.0 at 8 decimals (1e8)
+  decimals: 8,
+  description: 'WETH / ETH (fixed 1.0)',
+}
+
+// =============================================================================
 // TREASURY CONFIGURATION
 // =============================================================================
 
@@ -124,6 +153,14 @@ export const VesperBTCGatewayConfig = {
   withdrawalDelay: 2 * 60,
 }
 
+export const VesperETHGatewayConfig = {
+  // Maximum total mint limit for VesperETH
+  mintLimit: parseEther('30000'), // 30,000 ETHv
+
+  // Withdrawal delay period in seconds
+  withdrawalDelay: 2 * 60,
+}
+
 // =============================================================================
 // STAKING VAULT (Staked Vesper USD / sUSDv) CONFIGURATION
 // =============================================================================
@@ -144,6 +181,15 @@ export const SVesperUSDConfig = {
 export const SVesperBTCConfig = {
   name: 'Staked Vesper BTC',
   symbol: 'sBTCv',
+}
+
+// =============================================================================
+// STAKING VAULT (sETHv) CONFIGURATION
+// =============================================================================
+
+export const SVesperETHConfig = {
+  name: 'Staked Vesper ETH',
+  symbol: 'sETHv',
 }
 
 // =============================================================================
@@ -178,6 +224,14 @@ export const ContractAliases = {
   SVesperBTC: 'SVesperBTC',
   VesperBTCYieldDistributor: 'VesperBTCYieldDistributor',
   FixedPriceFeedAdapter: 'FixedPriceFeedAdapter',
+
+  // VesperETH (ETHv) ecosystem
+  VesperETH: 'VesperETH',
+  VesperETHTreasury: 'VesperETHTreasury',
+  VesperETHGateway: 'VesperETHGateway',
+  SVesperETH: 'SVesperETH',
+  VesperETHYieldDistributor: 'VesperETHYieldDistributor',
+  WethPriceFeedAdapter: 'WethPriceFeedAdapter', // FixedPriceFeedAdapter
 } as const
 
 // =============================================================================
@@ -217,6 +271,20 @@ export const UpgradableContracts: {[key: string]: ContractConfig} = {
     alias: ContractAliases.VesperBTCYieldDistributor,
     contract: 'YieldDistributor',
   },
+
+  // VesperETH (ETHv) ecosystem
+  VesperETHGateway: {
+    alias: ContractAliases.VesperETHGateway,
+    contract: 'Gateway',
+  },
+  SVesperETH: {
+    alias: ContractAliases.SVesperETH,
+    contract: 'StakingVault',
+  },
+  VesperETHYieldDistributor: {
+    alias: ContractAliases.VesperETHYieldDistributor,
+    contract: 'YieldDistributor',
+  },
 }
 
 // =============================================================================
@@ -233,4 +301,9 @@ export const NonUpgradableContracts: {[key: string]: ContractConfig} = {
   VesperBTCTreasury: {alias: ContractAliases.VesperBTCTreasury, contract: 'Treasury'},
   FixedPriceFeedAdapter: {alias: ContractAliases.FixedPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
   DerivedPriceFeedAdapter: {alias: ContractAliases.DerivedPriceFeedAdapter, contract: 'DerivedPriceFeedAdapter'},
+
+  // VesperETH (ETHv) ecosystem
+  VesperETH: {alias: ContractAliases.VesperETH, contract: 'PeggedToken'},
+  VesperETHTreasury: {alias: ContractAliases.VesperETHTreasury, contract: 'Treasury'},
+  WethPriceFeedAdapter: {alias: ContractAliases.WethPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
 }
