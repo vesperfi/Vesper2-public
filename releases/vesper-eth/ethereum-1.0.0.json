@@ -19,7 +19,7 @@
     },
     "StakingVault": {
       "address": "0x1E0cFbFA5BD27beC4e26b7fE6F4b55E83C2b4a2c",
-      "implementation": "0x5a99cb79BbBE32744746Ce6e5CD209aBfe81F9bC",
+      "implementation": "0x96c4d74618dB3696259d986AAdEED8Ef1657a43D",
       "proxyAdmin": "0x4AaB20a4701Ae1594c89D9B803e85e864acc2bbc"
     },
     "YieldDistributor": {
@@ -28,7 +28,14 @@
       "proxyAdmin": "0x8f12a479D29De1b709E63EFfC0991a50a4489772"
     }
   },
-  "whitelistedTokens": {},
+  "whitelistedTokens": {
+    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "vault": "0x025a05f1967521806BB4c8a10Ba4b8c00A794F65",
+      "oracle": "0x6A5d31B35bBD747a2390fF81FA22d41AaA5773Fa",
+      "stalePeriod": 86400
+    }
+  },
   "governance": {
     "owner": "0x26D4333E2E5572A5609ddEDd65748F8F237042D9"
   }
