@@ -33,6 +33,7 @@ import fs from 'fs'
 const INSTANCES: Record<string, string> = {
   'vesper-usd': 'VesperUSD',
   'vesper-btc': 'VesperBTC',
+  'vesper-eth': 'VesperETH',
 }
 
 const readJson = (file: string) => JSON.parse(fs.readFileSync(file).toString())
