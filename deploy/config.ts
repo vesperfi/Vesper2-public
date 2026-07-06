@@ -36,7 +36,7 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
 
     // VesperETH (ETHv) — WETH collateral, priced 1:1 with ETH via FixedPriceFeedAdapter
     WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
-    VESPER_VAULT_WETH: '0x0000000000000000000000000000000000000000',
+    VESPER_VAULT_WETH: '0x025a05f1967521806BB4c8a10Ba4b8c00A794F65', // Vesper Whitelisted Vault ETH (vwvETH)
   },
 
   // Hardhat local network - mirrors mainnet for fork testing
@@ -59,7 +59,7 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
 
     // VesperETH (ETHv) — WETH collateral, priced 1:1 with ETH via FixedPriceFeedAdapter
     WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
-    VESPER_VAULT_WETH: '0x0000000000000000000000000000000000000000',
+    VESPER_VAULT_WETH: '0x025a05f1967521806BB4c8a10Ba4b8c00A794F65',
   },
 }
 
