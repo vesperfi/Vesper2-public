@@ -427,10 +427,21 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         return _getGatewayStorage().mintLimit;
     }
 
-    /// @notice Get the peg band for a specific token
+    /// @notice Get the raw configured peg band for a token (as set by {updatePegBand})
+    /// @dev This is the stored value. The band actually applied in pricing is {effectivePegBand}.
     /// @param token_ The token address
-    /// @return The peg band in BPS
+    /// @return The configured peg band in BPS
     function pegBand(address token_) external view returns (uint256) {
+        return _getGatewayStorage().pegBand[token_];
+    }
+
+    /// @notice Get the effective peg band actually applied in pricing for a token
+    /// @dev Equals the configured {pegBand} while it is strictly below the Treasury's priceTolerance,
+    ///      otherwise 0. A `pegBand != effectivePegBand` divergence signals priceTolerance has been
+    ///      lowered to/below the configured band.
+    /// @param token_ The token address
+    /// @return The effective peg band in BPS
+    function effectivePegBand(address token_) external view returns (uint256) {
         return _effectivePegBand(token_);
     }
 

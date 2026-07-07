@@ -1041,27 +1041,33 @@ contract GatewayTest is Test {
 
     // --- effective peg band: clamps to 0 when priceTolerance is lowered to/below the stored band ---
 
-    function test_pegBand_getterReturnsEffectiveBand_clampedWhenToleranceNotAbove() public {
-        // Stored band 50 BPS is set while tolerance is the default 100 BPS.
+    function test_effectivePegBand_clampsWhileRawGetterStaysConfigured() public {
+        // Configured band 50 BPS is set while tolerance is the default 100 BPS.
         vm.prank(admin);
         gateway.updatePegBand(token, 50);
-        assertEq(gateway.pegBand(token), 50, "band should be reported while below tolerance");
+        // pegBand() always reports the raw configured value regardless of tolerance.
+        assertEq(gateway.pegBand(token), 50, "raw configured band");
+        assertEq(gateway.effectivePegBand(token), 50, "effective == configured while below tolerance");
 
-        // Tolerance still strictly above the band → unchanged.
+        // Tolerance still strictly above the band → effective unchanged.
         treasury.updatePriceTolerance(60); // owner holds MAINTAINER_ROLE
-        assertEq(gateway.pegBand(token), 50, "band < tolerance stays reported");
+        assertEq(gateway.pegBand(token), 50, "raw unchanged");
+        assertEq(gateway.effectivePegBand(token), 50, "effective still == configured");
 
-        // Tolerance equal to the band → clamp to 0 (invariant requires band strictly below tolerance).
+        // Tolerance equal to the band → effective clamps to 0 (invariant requires band strictly below tolerance).
         treasury.updatePriceTolerance(50);
-        assertEq(gateway.pegBand(token), 0, "band == tolerance clamps to 0");
+        assertEq(gateway.pegBand(token), 50, "raw still 50");
+        assertEq(gateway.effectivePegBand(token), 0, "band == tolerance clamps effective to 0");
 
-        // Tolerance below the band → clamp to 0.
+        // Tolerance below the band → effective clamps to 0, raw is preserved.
         treasury.updatePriceTolerance(40);
-        assertEq(gateway.pegBand(token), 0, "band > tolerance clamps to 0");
+        assertEq(gateway.pegBand(token), 50, "raw preserved");
+        assertEq(gateway.effectivePegBand(token), 0, "band > tolerance clamps effective to 0");
 
-        // Raising tolerance back above the band restores it (storage kept the raw value).
+        // Raising tolerance back above the band restores the effective value from the retained raw.
         treasury.updatePriceTolerance(100);
-        assertEq(gateway.pegBand(token), 50, "raw band restored once tolerance is above it again");
+        assertEq(gateway.pegBand(token), 50, "raw unchanged throughout");
+        assertEq(gateway.effectivePegBand(token), 50, "effective restored once tolerance is above it again");
     }
 
     function test_deposit_effectivePegBandClamped_mintsAtDiscount_afterToleranceLowered() public {
