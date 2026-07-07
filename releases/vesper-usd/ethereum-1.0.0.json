@@ -14,7 +14,7 @@
     },
     "Gateway": {
       "address": "0x9a1800B63d40a19539017a8C6F0D005F9c9F8A00",
-      "implementation": "0x38230Bd9919775d606fE0B49086de5FBa8CA7cf5",
+      "implementation": "0xb18668b94E437221e63c770707e7ECA71feE53e1",
       "proxyAdmin": "0x24d36Ea9040b791453B0d7DED5915A6bd8978581"
     },
     "StakingVault": {
