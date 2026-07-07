@@ -13,6 +13,7 @@ import 'hardhat-spdx-license-identifier'
 import './tasks/create-release'
 import './tasks/handoff'
 import './tasks/impersonate-deployer'
+import './tasks/roles'
 import dotenv from 'dotenv'
 
 dotenv.config()
