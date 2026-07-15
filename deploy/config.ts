@@ -18,9 +18,8 @@ type NetworkAddresses = Record<string, string>
 export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
   // Ethereum Mainnet
   1: {
-    // Governance - UPDATE BEFORE MAINNET DEPLOYMENT
-    GOVERNOR: '0x26D4333E2E5572A5609ddEDd65748F8F237042D9',
-    GNOSIS_SAFE_ADDRESS: '0x0000000000000000000000000000000000000000',
+    GOVERNOR: '0x9520b477Aa81180E6DdC006Fc09Fb6d3eb4e807A',
+    GNOSIS_SAFE_ADDRESS: '0x9520b477Aa81180E6DdC006Fc09Fb6d3eb4e807A',
 
     // Chainlink feeds
     CHAINLINK_BTC_USD_FEED: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c',
