@@ -157,12 +157,14 @@ task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmi
             continue
           }
           const method = p.kind === 'ownable2step' ? 'acceptOwnership' : 'acceptDefaultAdminTransfer'
-          const iface = new ethers.utils.Interface([`function ${method}()`])
+          // Typed contractMethod form so the Safe Transaction Builder decodes and labels the call.
+          // Raw `data` + contractMethod:null renders as "Custom hex data" in the Safe UI. Both
+          // methods are zero-arg, so no inputs/values are needed.
           txs.push({
             to: (await get(p.alias)).address,
             value: '0',
-            data: iface.encodeFunctionData(method, []),
-            contractMethod: null,
+            data: null,
+            contractMethod: {inputs: [], name: method, payable: false},
             contractInputsValues: null,
           })
           console.log(`  + ${p.label}: ${method}()`)
