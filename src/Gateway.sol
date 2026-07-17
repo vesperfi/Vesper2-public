@@ -427,11 +427,22 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         return _getGatewayStorage().mintLimit;
     }
 
-    /// @notice Get the peg tolerance for a specific token
+    /// @notice Get the raw configured peg band for a token (as set by {updatePegBand})
+    /// @dev This is the stored value. The band actually applied in pricing is {effectivePegBand}.
     /// @param token_ The token address
-    /// @return The peg tolerance in BPS
+    /// @return The configured peg band in BPS
     function pegBand(address token_) external view returns (uint256) {
         return _getGatewayStorage().pegBand[token_];
+    }
+
+    /// @notice Get the effective peg band actually applied in pricing for a token
+    /// @dev Equals the configured {pegBand} while it is strictly below the Treasury's priceTolerance,
+    ///      otherwise 0. A `pegBand != effectivePegBand` divergence signals priceTolerance has been
+    ///      lowered to/below the configured band.
+    /// @param token_ The token address
+    /// @return The effective peg band in BPS
+    function effectivePegBand(address token_) external view returns (uint256) {
+        return _effectivePegBand(token_);
     }
 
     /// @inheritdoc IGateway
@@ -665,7 +676,7 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         (uint256 _latestPrice, uint256 _unitPrice) = ITreasury($.peggedToken.treasury()).getPrice(tokenIn_);
         uint256 _mintFee = $.mintFee[tokenIn_];
         uint256 _amountInAfterFee = _mintFee > 0 ? amountIn_.mulDiv((MAX_BPS - _mintFee), MAX_BPS) : amountIn_;
-        uint256 _pegFloor = _unitPrice - (_unitPrice * $.pegBand[tokenIn_] / MAX_BPS);
+        uint256 _pegFloor = _unitPrice - (_unitPrice * _effectivePegBand(tokenIn_) / MAX_BPS);
         uint256 _rawPeggedTokenAmount =
             _latestPrice >= _pegFloor ? _amountInAfterFee : _amountInAfterFee.mulDiv(_latestPrice, _unitPrice);
         // convert _rawPeggedTokenAmount into peggedToken decimal
@@ -687,7 +698,7 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         uint256 _redeemFee = $.redeemFee[tokenOut_];
         uint256 _peggedTokenInAfterFee =
             _redeemFee > 0 ? peggedTokenIn_.mulDiv((MAX_BPS - _redeemFee), MAX_BPS) : peggedTokenIn_;
-        uint256 _pegCeiling = _unitPrice + (_unitPrice * $.pegBand[tokenOut_] / MAX_BPS);
+        uint256 _pegCeiling = _unitPrice + (_unitPrice * _effectivePegBand(tokenOut_) / MAX_BPS);
         uint256 _rawTokenAmount = _latestPrice <= _pegCeiling
             ? _peggedTokenInAfterFee
             : _peggedTokenInAfterFee.mulDiv(_unitPrice, _latestPrice);
@@ -705,6 +716,16 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         if ($.withdrawalDelayEnabled && !$.instantRedeemWhitelist.contains(msg.sender)) {
             revert CallerNotWhitelisted(msg.sender);
         }
+    }
+
+    /// @dev The peg band is only valid while strictly below the Treasury's priceTolerance, which
+    ///      can be lowered after the band is set. If that invariant no longer holds, clamp to 0 so
+    ///      collateral is priced by the oracle instead of at par (fail-safe). Raw band is kept in
+    ///      storage; only reads are clamped.
+    /// @return The peg band in BPS used for pricing (stored band, or 0 if it meets/exceeds tolerance)
+    function _effectivePegBand(address token_) private view returns (uint256) {
+        uint256 _pegBand = _getGatewayStorage().pegBand[token_];
+        return _pegBand < ITreasury(treasury()).priceTolerance() ? _pegBand : 0;
     }
 
     /// @dev Helper function to get peggedToken from storage
