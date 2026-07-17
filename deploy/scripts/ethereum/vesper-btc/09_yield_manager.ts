@@ -1,0 +1,35 @@
+import {DeployFunction} from 'hardhat-deploy/types'
+import {HardhatRuntimeEnvironment} from 'hardhat/types'
+import {deployNonUpgradeable, grantRoleIfNeeded, ContractAliases, NonUpgradableContracts} from '../../../helpers'
+
+const {VesperBTC, VesperBTCTreasury, VesperBTCYieldDistributor, VesperBTCYieldManager} = ContractAliases
+
+/**
+ * Deploy YieldManager for BTCv: non-upgradeable keeper periphery
+ *
+ * Besides deploying, this queues the two grants that activate it (idempotent; Safe batch on
+ * production): UMM_ROLE on the Treasury and DISTRIBUTOR_ROLE on the YieldDistributor.
+ */
+const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
+  const {deployments} = hre
+  const {get, read} = deployments
+
+  const {address: peggedTokenAddress} = await get(VesperBTC)
+  const {address: yieldDistributorAddress} = await get(VesperBTCYieldDistributor)
+
+  const {address: yieldManagerAddress} = await deployNonUpgradeable(hre, NonUpgradableContracts.VesperBTCYieldManager, [
+    peggedTokenAddress,
+    yieldDistributorAddress,
+  ])
+
+  const ummRole = await read(VesperBTCTreasury, 'UMM_ROLE')
+  await grantRoleIfNeeded(hre, VesperBTCTreasury, ummRole, yieldManagerAddress)
+
+  const distributorRole = await read(VesperBTCYieldDistributor, 'DISTRIBUTOR_ROLE')
+  await grantRoleIfNeeded(hre, VesperBTCYieldDistributor, distributorRole, yieldManagerAddress)
+}
+
+func.tags = [VesperBTCYieldManager]
+func.dependencies = [VesperBTC, VesperBTCTreasury, VesperBTCYieldDistributor]
+
+export default func
