@@ -212,6 +212,7 @@ export const ContractAliases = {
   VesperUSDGateway: 'VesperUSDGateway',
   SVesperUSD: 'SVesperUSD',
   VesperUSDYieldDistributor: 'VesperUSDYieldDistributor',
+  VesperUSDYieldManager: 'VesperUSDYieldManager',
   ChainlinkFeedAdapter: 'ChainlinkFeedAdapter',
   DerivedPriceFeedAdapter: 'DerivedPriceFeedAdapter',
   UsdcPriceFeedAdapter: 'UsdcPriceFeedAdapter', // FixedPriceFeedAdapter
@@ -222,6 +223,7 @@ export const ContractAliases = {
   VesperBTCGateway: 'VesperBTCGateway',
   SVesperBTC: 'SVesperBTC',
   VesperBTCYieldDistributor: 'VesperBTCYieldDistributor',
+  VesperBTCYieldManager: 'VesperBTCYieldManager',
   FixedPriceFeedAdapter: 'FixedPriceFeedAdapter',
 
   // VesperETH (ETHv) ecosystem
@@ -230,6 +232,7 @@ export const ContractAliases = {
   VesperETHGateway: 'VesperETHGateway',
   SVesperETH: 'SVesperETH',
   VesperETHYieldDistributor: 'VesperETHYieldDistributor',
+  VesperETHYieldManager: 'VesperETHYieldManager',
   WethPriceFeedAdapter: 'WethPriceFeedAdapter', // FixedPriceFeedAdapter
 } as const
 
@@ -293,16 +296,19 @@ export const NonUpgradableContracts: {[key: string]: ContractConfig} = {
   // Vesper USD (USDv) ecosystem
   VesperUSD: {alias: ContractAliases.VesperUSD, contract: 'PeggedToken'},
   VesperUSDTreasury: {alias: ContractAliases.VesperUSDTreasury, contract: 'Treasury'},
+  VesperUSDYieldManager: {alias: ContractAliases.VesperUSDYieldManager, contract: 'YieldManager'},
   UsdcPriceFeedAdapter: {alias: ContractAliases.UsdcPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
 
   // VesperBTC ecosystem
   VesperBTC: {alias: ContractAliases.VesperBTC, contract: 'PeggedToken'},
   VesperBTCTreasury: {alias: ContractAliases.VesperBTCTreasury, contract: 'Treasury'},
+  VesperBTCYieldManager: {alias: ContractAliases.VesperBTCYieldManager, contract: 'YieldManager'},
   FixedPriceFeedAdapter: {alias: ContractAliases.FixedPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
   DerivedPriceFeedAdapter: {alias: ContractAliases.DerivedPriceFeedAdapter, contract: 'DerivedPriceFeedAdapter'},
 
   // VesperETH (ETHv) ecosystem
   VesperETH: {alias: ContractAliases.VesperETH, contract: 'PeggedToken'},
   VesperETHTreasury: {alias: ContractAliases.VesperETHTreasury, contract: 'Treasury'},
+  VesperETHYieldManager: {alias: ContractAliases.VesperETHYieldManager, contract: 'YieldManager'},
   WethPriceFeedAdapter: {alias: ContractAliases.WethPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
 }
