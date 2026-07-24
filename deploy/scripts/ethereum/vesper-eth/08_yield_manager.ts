@@ -29,7 +29,8 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   await grantRoleIfNeeded(hre, VesperETHYieldDistributor, distributorRole, yieldManagerAddress)
 }
 
+// No `dependencies`: this is an incremental script; running dependency scripts would redeploy
+// drifted contracts. `get()` reads the existing artifacts instead.
 func.tags = [VesperETHYieldManager]
-func.dependencies = [VesperETH, VesperETHTreasury, VesperETHYieldDistributor]
 
 export default func
