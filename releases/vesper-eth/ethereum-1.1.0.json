@@ -1,0 +1,46 @@
+{
+  "version": "1.1.0",
+  "notes": "add YieldManager periphery (one-shot harvest, mint, distribute)",
+  "network": "ethereum",
+  "chainId": 1,
+  "instance": "vesper-eth",
+  "contracts": {
+    "PeggedToken": {
+      "address": "0x2D376B65dCd18F67E596C4cF815Ecadb960E0dEa",
+      "name": "Vesper ETH",
+      "symbol": "ETHv"
+    },
+    "Treasury": {
+      "address": "0x41679FA9bDcB910F392dA163e8c8b9173A78F34F"
+    },
+    "Gateway": {
+      "address": "0xE2976cf9749BE7b6ADdA6707d066ef1D2319A0b4",
+      "implementation": "0xb18668b94E437221e63c770707e7ECA71feE53e1",
+      "proxyAdmin": "0x31978bCE7f1dafF5c9C3C67477E91e8C5FdbD836"
+    },
+    "StakingVault": {
+      "address": "0x1E0cFbFA5BD27beC4e26b7fE6F4b55E83C2b4a2c",
+      "implementation": "0x96c4d74618dB3696259d986AAdEED8Ef1657a43D",
+      "proxyAdmin": "0x4AaB20a4701Ae1594c89D9B803e85e864acc2bbc"
+    },
+    "YieldDistributor": {
+      "address": "0xa9E0c41FC26010d0BC738Ac14Fb4Ea091e35FD3a",
+      "implementation": "0x4a6CDF7b44CfeBC14c2E0F7683da9D9D542Ade3C",
+      "proxyAdmin": "0x8f12a479D29De1b709E63EFfC0991a50a4489772"
+    },
+    "YieldManager": {
+      "address": "0x320d5a1cE8f2C1BCF4875d59C3dc480201cb3E42"
+    }
+  },
+  "whitelistedTokens": {
+    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "vault": "0x025a05f1967521806BB4c8a10Ba4b8c00A794F65",
+      "oracle": "0x6A5d31B35bBD747a2390fF81FA22d41AaA5773Fa",
+      "stalePeriod": 86400
+    }
+  },
+  "governance": {
+    "owner": "0x26D4333E2E5572A5609ddEDd65748F8F237042D9"
+  }
+}

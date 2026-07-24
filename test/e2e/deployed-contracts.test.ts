@@ -22,7 +22,7 @@ import * as path from 'path'
  */
 
 // Load release config
-const RELEASE_FILE = process.env.RELEASE_FILE || 'vesper-usd/ethereum-1.0.0.json'
+const RELEASE_FILE = process.env.RELEASE_FILE || 'vesper-usd/ethereum-1.1.0.json'
 const releasePath = path.join(__dirname, '../../releases', RELEASE_FILE)
 
 interface ReleaseConfig {
