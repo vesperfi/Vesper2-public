@@ -7,13 +7,14 @@ import fs from 'fs'
  * Output: releases/<instance>/<network>-<version>.json — the schema consumed by the e2e
  * suite (test/e2e/deployed-contracts.test.ts) and scripts/run-e2e-tests.sh:
  *
- *   { version, network, chainId, instance,
+ *   { version, notes?, network, chainId, instance,
  *     contracts: {
  *       PeggedToken:      {address, name, symbol},
  *       Treasury:         {address},
  *       Gateway:          {address, implementation, proxyAdmin},
  *       StakingVault:     {address, implementation, proxyAdmin},
  *       YieldDistributor: {address, implementation, proxyAdmin},
+ *       YieldManager:     {address},   // optional: post-launch periphery, included when deployed
  *     },
  *     whitelistedTokens: { <token>: {token, vault, oracle, stalePeriod} },
  *     governance: { owner } }
@@ -23,9 +24,17 @@ import fs from 'fs'
  * proxy impl/proxyAdmin from the proxy/_ProxyAdmin deploy files; and price-feed adapters
  * surface as each whitelisted token's `oracle` (read on-chain, best-effort).
  *
+ * Versioning convention: manifests are IMMUTABLE once cut - never regenerate an existing version.
+ * Bump on every change to the deployed composition:
+ *   major = core redeploy / treasury migration; minor = additive (new contract, new collateral);
+ *   patch = in-place implementation upgrade or config-only change.
+ * The release-to-release delta is mechanical:
+ *   git diff --no-index releases/<inst>/<net>-<old>.json releases/<inst>/<net>-<new>.json
+ *
  * Usage:
  *   npx hardhat create-release --release 1.0.0 --network ethereum            # all deployed instances
  *   npx hardhat create-release --release 1.0.0 --instance vesper-usd --network ethereum
+ *   npx hardhat create-release --release 1.1.0 --notes "add YieldManager" --network ethereum
  */
 
 // The ONLY per-instance config: releases/<dir> ↔ deployment-alias base prefix.
@@ -39,10 +48,14 @@ const INSTANCES: Record<string, string> = {
 const readJson = (file: string) => JSON.parse(fs.readFileSync(file).toString())
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-task('create-release', 'Generate a release manifest (releases/<instance>/<network>-<version>.json) from deploy artifacts')
+task(
+  'create-release',
+  'Generate a release manifest (releases/<instance>/<network>-<version>.json) from deploy artifacts'
+)
   .addParam('release', 'Release semantic version, e.g. 1.0.0')
   .addOptionalParam('instance', 'Limit to one instance dir (e.g. vesper-usd). Default: every deployed instance.')
-  .setAction(async ({release, instance}, hre) => {
+  .addOptionalParam('notes', 'One-line change note stored in the manifest (what this release adds/changes)')
+  .setAction(async ({release, instance, notes}, hre) => {
     const network = hre.network.name
     const dir = `./deployments/${network}`
     if (!fs.existsSync(dir)) {
@@ -98,6 +111,11 @@ task('create-release', 'Generate a release manifest (releases/<instance>/<networ
         YieldDistributor: contract(roles.YieldDistributor),
       }
 
+      // Optional post-launch periphery: include only when deployed
+      if (exists(`${base}YieldManager`)) {
+        contracts.YieldManager = contract(`${base}YieldManager`)
+      }
+
       // whitelistedTokens — on-chain, best-effort. Each token's `oracle` IS its price-feed adapter,
       // so adapters need no separate listing. Empty until collateral is whitelisted (or no RPC).
       const whitelistedTokens: Record<string, any> = {}
@@ -118,6 +136,7 @@ task('create-release', 'Generate a release manifest (releases/<instance>/<networ
 
       const releaseData = {
         version: release,
+        ...(notes ? {notes} : {}),
         network,
         chainId: hre.network.config.chainId,
         instance: instDir,
