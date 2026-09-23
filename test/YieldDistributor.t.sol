@@ -433,9 +433,7 @@ contract YieldDistributorTest is Test {
         assertApproxEqAbs(pulled, 140 * UNIT, 10, "should pull all 140 tokens, none orphaned");
 
         // Contract should be empty (no orphaned tokens)
-        assertApproxEqAbs(
-            vusd.balanceOf(address(yieldDistributor)), 0, 10, "no tokens should be orphaned in contract"
-        );
+        assertApproxEqAbs(vusd.balanceOf(address(yieldDistributor)), 0, 10, "no tokens should be orphaned in contract");
     }
 
     function test_pullYieldAfterPeriodEnds() public {

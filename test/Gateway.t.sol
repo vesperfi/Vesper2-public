@@ -249,7 +249,9 @@ contract GatewayTest is Test {
         vm.prank(alice);
         gateway.redeem(token, VesperUSDAmount, expectedToken, alice);
 
-        assertEq(VesperUSD.balanceOf(alice), VesperUSDBalanceBefore - VesperUSDAmount, "PeggedToken balance should decrease");
+        assertEq(
+            VesperUSD.balanceOf(alice), VesperUSDBalanceBefore - VesperUSDAmount, "PeggedToken balance should decrease"
+        );
         assertEq(IERC20(token).balanceOf(alice) - tokenBalanceBefore, expectedToken, "Incorrect tokens received");
     }
 
@@ -312,7 +314,9 @@ contract GatewayTest is Test {
         vm.prank(alice);
         gateway.withdraw(token, tokenAmount, VesperUSDAmount, alice);
 
-        assertEq(VesperUSD.balanceOf(alice), VesperUSDBalanceBefore - VesperUSDAmount, "PeggedToken balance should decrease");
+        assertEq(
+            VesperUSD.balanceOf(alice), VesperUSDBalanceBefore - VesperUSDAmount, "PeggedToken balance should decrease"
+        );
         assertEq(IERC20(token).balanceOf(alice) - tokenBalanceBefore, tokenAmount, "Incorrect tokens received");
     }
 
@@ -331,7 +335,9 @@ contract GatewayTest is Test {
 
         vm.prank(bob);
         vm.expectRevert(
-            abi.encodeWithSignature("PeggedTokenToBurnIsHigherThanMax(uint256,uint256)", VesperUSDAmount, VesperUSDAmount - 1)
+            abi.encodeWithSignature(
+                "PeggedTokenToBurnIsHigherThanMax(uint256,uint256)", VesperUSDAmount, VesperUSDAmount - 1
+            )
         );
         gateway.withdraw(token, tokenAmount, VesperUSDAmount - 1, bob);
     }
@@ -1178,7 +1184,11 @@ contract GatewayTest is Test {
         assertEq(locked, VesperUSDAmount - redeemAmount, "Should have remaining locked amount");
 
         // Verify VesperUSD balance in gateway
-        assertEq(VesperUSD.balanceOf(address(gateway)), VesperUSDAmount - redeemAmount, "Gateway should have remaining VesperUSD");
+        assertEq(
+            VesperUSD.balanceOf(address(gateway)),
+            VesperUSDAmount - redeemAmount,
+            "Gateway should have remaining VesperUSD"
+        );
     }
 
     function test_redeem_afterRequest_excessAmount_whitelisted() public {

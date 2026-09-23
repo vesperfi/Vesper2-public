@@ -74,7 +74,8 @@ contract StakingVaultTest is Test {
         StakingVault newVaultImpl = new StakingVault();
         vm.expectRevert(StakingVault.ZeroAddress.selector);
         new ERC1967Proxy(
-            address(newVaultImpl), abi.encodeCall(StakingVault.initialize, (address(0), "Staked VesperUSD", "sVesperUSD", owner))
+            address(newVaultImpl),
+            abi.encodeCall(StakingVault.initialize, (address(0), "Staked VesperUSD", "sVesperUSD", owner))
         );
     }
 

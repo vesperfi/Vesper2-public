@@ -90,10 +90,7 @@ interface IStakingVault is IERC4626 {
     /// @param owner_ The shares owner whose status determines whether the fee applies
     /// @return assets The net assets the receiver would actually get
     /// @return fee The fee that would be routed to the collector (in the underlying asset)
-    function previewRedeemWithFee(uint256 shares_, address owner_)
-        external
-        view
-        returns (uint256 assets, uint256 fee);
+    function previewRedeemWithFee(uint256 shares_, address owner_) external view returns (uint256 assets, uint256 fee);
 
     /// @notice Preview withdrawWithFee
     /// @dev `assets_` is the NET amount delivered to the receiver; `shares` covers
@@ -102,10 +99,7 @@ interface IStakingVault is IERC4626 {
     /// @param owner_ The shares owner whose status determines whether the fee applies
     /// @return shares The shares that would be burned from the owner
     /// @return fee The fee that would be routed to the collector (in the underlying asset)
-    function previewWithdrawWithFee(uint256 assets_, address owner_)
-        external
-        view
-        returns (uint256 shares, uint256 fee);
+    function previewWithdrawWithFee(uint256 assets_, address owner_) external view returns (uint256 shares, uint256 fee);
 
     /// @notice Redeem shares paying the withdraw fee to bypass cooldown
     /// @param shares_ The amount of shares to redeem
