@@ -111,7 +111,7 @@ export const deployUpgradable = async ({
   })
 
   // 2. Check if proxy already exists
-  let proxyDeployment: Deployment | null = await getOrNull(proxyAlias)
+  const proxyDeployment: Deployment | null = await getOrNull(proxyAlias)
 
   if (!proxyDeployment) {
     // First deployment - create new proxy
@@ -184,9 +184,9 @@ export const deployUpgradable = async ({
         proxyAdminAlias,
         {from: owner, log: true},
         'upgradeAndCall',
-        proxyDeployment!.address,
+        proxyDeployment.address,
         newImplAddress,
-        '0x'
+        '0x',
       )
     const multiSigTx = await catchUnknownSigner(executeFn, {log: true})
 
@@ -200,8 +200,8 @@ export const deployUpgradable = async ({
           chalk.yellow(
             `  ⧗ ${alias} upgrade QUEUED for the Safe batch — owner ${owner} can't sign here. ` +
               `Confirm & execute the batch in the Safe to apply the upgrade on-chain, then re-run the deploy to ` +
-              `reconcile/continue (local record was updated optimistically).`
-          )
+              `reconcile/continue (local record was updated optimistically).`,
+          ),
         )
       }
     } else {
@@ -272,7 +272,7 @@ export const updateParamIfNeeded = async (
     isCurrentValueUpdated = defaultIsCurrentValueUpdated,
     force,
     governorOverride,
-  }: UpdateParamProps
+  }: UpdateParamProps,
 ): Promise<void> => {
   const {deployments} = hre
   const {read, execute, catchUnknownSigner} = deployments
@@ -350,7 +350,7 @@ export const updateParamIfNeeded = async (
 export const deployNonUpgradeable = async (
   hre: HardhatRuntimeEnvironment,
   contractConfig: ContractConfig,
-  args: unknown[]
+  args: unknown[],
 ): Promise<{address: string}> => {
   const {
     deployments: {deploy},
@@ -381,7 +381,7 @@ export const grantRoleIfNeeded = async (
   hre: HardhatRuntimeEnvironment,
   contractAlias: string,
   role: string,
-  account: string
+  account: string,
 ): Promise<void> => {
   const {deployments} = hre
   const {read, execute, catchUnknownSigner} = deployments
@@ -399,7 +399,7 @@ export const grantRoleIfNeeded = async (
 
     const multiSigTx = await catchUnknownSigner(
       execute(contractAlias, {from: admin, log: true}, 'grantRole', role, account),
-      {log: true}
+      {log: true},
     )
 
     if (multiSigTx) {

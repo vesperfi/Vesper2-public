@@ -91,7 +91,7 @@ const setupForkAndRoles = async (
   usdc: Contract,
   usdt: Contract,
   user1: SignerWithAddress,
-  user2: SignerWithAddress
+  user2: SignerWithAddress,
 ) => {
   const nodeUrl = process.env.ETHEREUM_NODE_URL!
   await network.provider.request({method: 'hardhat_reset', params: [{forking: {jsonRpcUrl: nodeUrl}}]})
@@ -216,7 +216,7 @@ describe('E2E: Deployed Contracts', function () {
         // Use previewDeposit to get expected output (accounts for fees)
         const expectedPeggedToken = await gateway.previewDeposit(USDC_ADDRESS, depositAmount)
         console.log(
-          `    Preview: ${formatUnits(depositAmount, 6)} USDC -> ${formatUnits(expectedPeggedToken, 18)} PeggedToken`
+          `    Preview: ${formatUnits(depositAmount, 6)} USDC -> ${formatUnits(expectedPeggedToken, 18)} PeggedToken`,
         )
 
         const peggedTokenBefore = await peggedToken.balanceOf(user1.address)
@@ -236,7 +236,7 @@ describe('E2E: Deployed Contracts', function () {
         // previewMint returns required USDC (accounts for fees)
         const requiredUSDC = await gateway.previewMint(USDC_ADDRESS, mintAmount)
         console.log(
-          `    Preview: ${formatUnits(mintAmount, 18)} PeggedToken requires ${formatUnits(requiredUSDC, 6)} USDC`
+          `    Preview: ${formatUnits(mintAmount, 18)} PeggedToken requires ${formatUnits(requiredUSDC, 6)} USDC`,
         )
 
         await usdc.connect(user1).approve(gateway.address, requiredUSDC)
@@ -258,7 +258,7 @@ describe('E2E: Deployed Contracts', function () {
 
         const expectedPeggedToken = await gateway.previewDeposit(USDT_ADDRESS, depositAmount)
         console.log(
-          `    Preview: ${formatUnits(depositAmount, 6)} USDT -> ${formatUnits(expectedPeggedToken, 18)} PeggedToken`
+          `    Preview: ${formatUnits(depositAmount, 6)} USDT -> ${formatUnits(expectedPeggedToken, 18)} PeggedToken`,
         )
 
         const peggedTokenBefore = await peggedToken.balanceOf(user1.address)
@@ -276,7 +276,7 @@ describe('E2E: Deployed Contracts', function () {
 
         const requiredUSDT = await gateway.previewMint(USDT_ADDRESS, mintAmount)
         console.log(
-          `    Preview: ${formatUnits(mintAmount, 18)} PeggedToken requires ${formatUnits(requiredUSDT, 6)} USDT`
+          `    Preview: ${formatUnits(mintAmount, 18)} PeggedToken requires ${formatUnits(requiredUSDT, 6)} USDT`,
         )
 
         await usdt.connect(user1).approve(gateway.address, requiredUSDT)

@@ -61,7 +61,7 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
   .addOptionalParam('action', 'grant | revoke | renounce (default: grant)', 'grant')
   .addParam(
     'role',
-    'Comma-separated role name(s) (KEEPER_ROLE, MAINTAINER_ROLE, UMM_ROLE, DISTRIBUTOR_ROLE) or raw 0x<bytes32>'
+    'Comma-separated role name(s) (KEEPER_ROLE, MAINTAINER_ROLE, UMM_ROLE, DISTRIBUTOR_ROLE) or raw 0x<bytes32>',
   )
   .addParam('account', 'Comma-separated address(es)')
   .addOptionalParam('on', 'Treasury | YieldDistributor (only needed for a raw 0x role id)')
@@ -88,7 +88,7 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
         contractKind = ROLE_CONTRACT[r]
         if (!contractKind) {
           throw new Error(
-            `Unknown role '${r}'. Known: ${Object.keys(ROLE_CONTRACT).join(', ')} — or pass --on with a raw 0x id.`
+            `Unknown role '${r}'. Known: ${Object.keys(ROLE_CONTRACT).join(', ')} — or pass --on with a raw 0x id.`,
           )
         }
       }
@@ -109,7 +109,7 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
     const instances = resolveInstances(hre, instance)
 
     console.log(
-      `\nroles: ${action} [${roles.map((r) => r.name).join(', ')}]${dryRun ? ' (dry-run)' : ''}  [${hre.network.name}]`
+      `\nroles: ${action} [${roles.map((r) => r.name).join(', ')}]${dryRun ? ' (dry-run)' : ''}  [${hre.network.name}]`,
     )
     console.log(`  Accounts: ${accounts.join(', ')}`)
     console.log(`  Instances: ${instances.join(', ') || '(none deployed)'}\n`)
@@ -185,8 +185,8 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
             transactions: batch,
           },
           null,
-          2
-        )
+          2,
+        ),
       )
       console.log(`→ ${batch.length} call(s) need the Safe (current admin ${safeAddr}). Batch written: ${out}`)
       console.log(`  Import into the Safe Transaction Builder, sign & execute.`)

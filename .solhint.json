@@ -1,0 +1,16 @@
+{
+  "extends": "solhint:recommended",
+  "rules": {
+    "compiler-version": ["error", "0.8.30"],
+    "func-visibility": ["error", {"ignoreConstructors": true}],
+    "gas-custom-errors": "error",
+    "no-unused-import": "error",
+    "no-global-import": "error",
+    "ordering": "off",
+    "max-states-count": "off",
+    "not-rely-on-time": "off",
+    "avoid-low-level-calls": "off",
+    "no-inline-assembly": "off",
+    "one-contract-per-file": "off"
+  }
+}

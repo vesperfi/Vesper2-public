@@ -50,7 +50,7 @@ const readJson = (file: string) => JSON.parse(fs.readFileSync(file).toString())
 /* eslint-disable @typescript-eslint/no-explicit-any */
 task(
   'create-release',
-  'Generate a release manifest (releases/<instance>/<network>-<version>.json) from deploy artifacts'
+  'Generate a release manifest (releases/<instance>/<network>-<version>.json) from deploy artifacts',
 )
   .addParam('release', 'Release semantic version, e.g. 1.0.0')
   .addOptionalParam('instance', 'Limit to one instance dir (e.g. vesper-usd). Default: every deployed instance.')

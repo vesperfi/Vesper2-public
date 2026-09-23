@@ -76,7 +76,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
 
       const multiSigTx = await catchUnknownSigner(
         execute(VesperUSDTreasury, {from: admin, log: true}, 'addToWhitelist', token, vault, oracle, stalePeriod),
-        {log: true}
+        {log: true},
       )
 
       if (multiSigTx) {

@@ -77,7 +77,7 @@ const resolveTarget = async (hre: HardhatRuntimeEnvironment, safeArg?: string): 
   const picked = safeArg || (cfg.GNOSIS_SAFE_ADDRESS !== ZERO ? cfg.GNOSIS_SAFE_ADDRESS : cfg.GOVERNOR)
   if (!picked || picked === ZERO) {
     throw new Error(
-      'No handoff target. Set GNOSIS_SAFE_ADDRESS (or GOVERNOR) in deploy/config.ts for this chain, or pass --safe <address>.'
+      'No handoff target. Set GNOSIS_SAFE_ADDRESS (or GOVERNOR) in deploy/config.ts for this chain, or pass --safe <address>.',
     )
   }
   return hre.ethers.utils.getAddress(picked)
@@ -186,7 +186,7 @@ task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmi
         fs.writeFileSync(out, JSON.stringify(batch, null, 2))
         console.log(`  → Safe Transaction Builder batch written: ${out}`)
         console.log(
-          `    Import into the Safe (${target}) UI, sign & execute. DefaultAdminRules accepts only succeed after the delay.\n`
+          `    Import into the Safe (${target}) UI, sign & execute. DefaultAdminRules accepts only succeed after the delay.\n`,
         )
         continue
       }
@@ -206,8 +206,8 @@ task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmi
           p.kind === 'ownable2step'
             ? 'transferOwnership'
             : p.kind === 'defaultAdmin'
-            ? 'beginDefaultAdminTransfer'
-            : 'transferOwnership'
+              ? 'beginDefaultAdminTransfer'
+              : 'transferOwnership'
         if (dryRun) {
           console.log(`  ⇢ WOULD ${method}(${target}) on ${p.label} (from ${holder})`)
           continue
@@ -227,7 +227,7 @@ task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmi
 
     if (phase === 'initiate') {
       console.log(
-        'Next: after the 3-day DefaultAdminRules delay, run `--phase accept` and execute the batch in the Safe.'
+        'Next: after the 3-day DefaultAdminRules delay, run `--phase accept` and execute the batch in the Safe.',
       )
     }
   })
