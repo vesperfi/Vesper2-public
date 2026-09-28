@@ -9,15 +9,8 @@ interface IGateway {
     /// @param account_ Address to whitelist
     function addToInstantRedeemWhitelist(address account_) external;
 
-    /// @notice Returns current AMO mint limit above reserve
-    function amoMintLimit() external view returns (uint256);
-
-    /// @notice Returns current AMO-minted supply tracked by treasury
-    function amoSupply() external view returns (uint256);
-
-    /// @notice Burns AMO-minted PeggedToken to reduce AMO supply
-    /// @param amount_ Amount of PeggedToken to burn
-    function burnFromAMO(uint256 amount_) external;
+    /// @notice Deprecated. Always 0: unbacked issuance was removed, so all supply is backed.
+    function amoSupply() external pure returns (uint256);
 
     /// @notice Cancels redeem request and returns locked peggedToken to user
     function cancelRedeemRequest() external;
@@ -46,9 +39,6 @@ interface IGateway {
     /// @param account_ Address to check
     /// @return True if whitelisted
     function isInstantRedeemWhitelisted(address account_) external view returns (bool);
-
-    /// @notice Returns remaining AMO mint capacity
-    function maxAmoMint() external view returns (uint256);
 
     /// @notice Returns maximum deposit amount possible
     function maxDeposit() external pure returns (uint256);
@@ -81,11 +71,6 @@ interface IGateway {
 
     /// @notice Returns current mint limit in PeggedToken
     function mintLimit() external view returns (uint256);
-
-    /// @notice Mints PeggedToken to AMO operations (UMM role)
-    /// @param amount_ Amount of PeggedToken to mint
-    /// @param receiver_ Address to receive the minted PeggedToken
-    function mintToAMO(uint256 amount_, address receiver_) external;
 
     // solhint-disable-next-line func-name-mixedcase
     function NAME() external view returns (string memory);
@@ -150,10 +135,6 @@ interface IGateway {
 
     /// @notice Returns treasury contract address
     function treasury() external view returns (address);
-
-    /// @notice Updates the AMO mint limit
-    /// @param newAmoMintLimit_ New limit value
-    function updateAmoMintLimit(uint256 newAmoMintLimit_) external;
 
     /// @notice Updates the mint fee for a specific token
     /// @param token_ Token address
