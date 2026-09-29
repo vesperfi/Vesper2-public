@@ -38,8 +38,8 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         IPeggedToken peggedToken;
         uint8 peggedTokenDecimals;
         uint256 mintLimit;
-        uint256 amoMintLimit;
-        uint256 amoSupply;
+        uint256 deprecatedAmoMintLimit;
+        uint256 deprecatedAmoSupply;
         bool withdrawalDelayEnabled;
         uint256 withdrawalDelay;
         EnumerableSet.AddressSet instantRedeemWhitelist;
@@ -63,7 +63,6 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
 
     // Inlined role IDs matching Treasury's definitions to avoid chained external calls
     bytes32 public constant DEFAULT_ADMIN_ROLE = 0x00;
-    bytes32 public constant UMM_ROLE = keccak256("UMM_ROLE");
     bytes32 public constant MAINTAINER_ROLE = keccak256("MAINTAINER_ROLE");
 
     /*/////////////////////////////////////////////////////////////
@@ -71,17 +70,14 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
     /////////////////////////////////////////////////////////////*/
 
     event AddedToInstantRedeemWhitelist(address indexed account);
-    event BurnedFromAMO(uint256 amountBurned, uint256 newAmoSupply);
     event Deposit(address indexed token, uint256 tokenAmount, uint256 peggedTokenAmount, address indexed receiver);
     event MintFeeUpdated(address indexed token, uint256 previousMintFee, uint256 newMintFee);
     event MintLimitUpdated(uint256 previousMintLimit, uint256 newMintLimit);
-    event MintedToAMO(address indexed receiver, uint256 amountMinted, uint256 newAmoSupply);
     event PegBandUpdated(address indexed token, uint256 previousPegBandBps, uint256 newPegBandBps);
     event RedeemFeeUpdated(address indexed token, uint256 previousRedeemFee, uint256 newRedeemFee);
     event RedeemRequestCancelled(address indexed user, uint256 amount);
     event RedeemRequested(address indexed user, uint256 amount, uint256 claimableAt);
     event RemovedFromInstantRedeemWhitelist(address indexed account);
-    event UpdatedAmoMintLimit(uint256 previousLimit, uint256 newLimit);
     event Withdraw(address indexed token, uint256 tokenAmount, uint256 peggedTokenAmount, address indexed receiver);
     event WithdrawalDelayEnabled(bool enabled);
     event WithdrawalDelayUpdated(uint256 previousDelay, uint256 newDelay);
@@ -94,13 +90,11 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
     error AccountAlreadyWhitelisted(address account);
     error AccountNotWhitelisted(address account);
     error AddressIsZero();
-    error AmoBurnExceedsSupply(uint256 requested, uint256 available);
     error AmountIsZero();
     error CallerNotWhitelisted(address caller);
     error ExceededMaxMint(uint256 requested, uint256 available);
     error ExceededMaxWithdraw(uint256 requested, uint256 available);
     error FeeOnTransferToken(address token);
-    error InvalidAmoMintLimit(uint256 limit, uint256 constraint);
     error InvalidMintFee(uint256 fee);
     error InvalidPegBand(uint256 pegBand, uint256 maxPegBandBps);
     error InvalidRedeemFee(uint256 fee);
@@ -166,20 +160,6 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         emit AddedToInstantRedeemWhitelist(account_);
     }
 
-    /// @inheritdoc IGateway
-    function burnFromAMO(uint256 amount_) external onlyRole(UMM_ROLE) {
-        if (amount_ == 0) revert AmountIsZero();
-
-        GatewayStorage storage $ = _getGatewayStorage();
-        $.peggedToken.burnFrom(msg.sender, amount_);
-
-        uint256 _currentAmoSupply = $.amoSupply;
-        if (amount_ > _currentAmoSupply) revert AmoBurnExceedsSupply(amount_, _currentAmoSupply);
-        uint256 _newSupply = _currentAmoSupply - amount_;
-        $.amoSupply = _newSupply;
-        emit BurnedFromAMO(amount_, _newSupply);
-    }
-
     /// @notice Cancel redeem request and return locked peggedToken to user
     function cancelRedeemRequest() external nonReentrant {
         GatewayStorage storage $ = _getGatewayStorage();
@@ -217,24 +197,6 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         if (_tokenAmount > maxAmountIn_) revert TokenAmountIsHigherThanMax(_tokenAmount, maxAmountIn_);
         _executeDeposit(tokenIn_, _tokenAmount, peggedTokenOut_, receiver_);
         return _tokenAmount;
-    }
-
-    /// @inheritdoc IGateway
-    function mintToAMO(uint256 amount_, address receiver_) external onlyRole(UMM_ROLE) {
-        if (receiver_ == address(0)) revert AddressIsZero();
-
-        GatewayStorage storage $ = _getGatewayStorage();
-        // Check AMO mint limit
-        uint256 _supply = $.amoSupply;
-        uint256 _limit = $.amoMintLimit;
-        uint256 _amoMintable = _limit > _supply ? _limit - _supply : 0;
-        if (amount_ > _amoMintable) revert ExceededMaxMint(amount_, _amoMintable);
-
-        // increment supply and mint tokens
-        _supply += amount_;
-        $.amoSupply = _supply;
-        $.peggedToken.mint(receiver_, amount_);
-        emit MintedToAMO(receiver_, amount_, _supply);
     }
 
     /// @inheritdoc IGateway
@@ -285,19 +247,6 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         GatewayStorage storage $ = _getGatewayStorage();
         $.withdrawalDelayEnabled = enabled_;
         emit WithdrawalDelayEnabled(enabled_);
-    }
-
-    /// @inheritdoc IGateway
-    function updateAmoMintLimit(uint256 newAmoMintLimit_) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        GatewayStorage storage $ = _getGatewayStorage();
-        // AMO mint limit cannot be less than current AMO supply
-        uint256 _currentAmoSupply = $.amoSupply;
-        if (newAmoMintLimit_ < _currentAmoSupply) {
-            revert InvalidAmoMintLimit(newAmoMintLimit_, _currentAmoSupply);
-        }
-
-        emit UpdatedAmoMintLimit($.amoMintLimit, newAmoMintLimit_);
-        $.amoMintLimit = newAmoMintLimit_;
     }
 
     /// @inheritdoc IGateway
@@ -375,14 +324,13 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         return _getGatewayStorage().peggedToken;
     }
 
-    /// @inheritdoc IGateway
-    function amoMintLimit() external view returns (uint256) {
-        return _getGatewayStorage().amoMintLimit;
-    }
-
-    /// @inheritdoc IGateway
-    function amoSupply() external view returns (uint256) {
-        return _getGatewayStorage().amoSupply;
+    /**
+     * @notice Deprecated. Always returns 0: unbacked issuance was removed, so the entire supply is
+     *  backed by collateral.
+     * @return Always 0.
+     */
+    function amoSupply() external pure returns (uint256) {
+        return 0;
     }
 
     /// @notice Get all whitelisted addresses
@@ -466,32 +414,16 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
 
     /**
      * @inheritdoc IGateway
-     * @dev Returns remaining AMO mint capacity
-     */
-    function maxAmoMint() public view returns (uint256) {
-        GatewayStorage storage $ = _getGatewayStorage();
-        uint256 _amoSupply = $.amoSupply;
-        uint256 _amoMintLimit = $.amoMintLimit;
-        if (_amoMintLimit <= _amoSupply) return 0;
-        unchecked {
-            return _amoMintLimit - _amoSupply;
-        }
-    }
-
-    /**
-     * @inheritdoc IGateway
-     * @dev Returns remaining mint capacity (excludes AMO supply from calculation)
-     * @dev Invariant: amoSupply <= totalSupply always holds, so subtraction is safe
+     * @dev Returns remaining mint capacity. Every PeggedToken is minted against collateral,
+     *      so totalSupply is the full amount counted against the limit.
      */
     function maxMint() public view returns (uint256) {
         GatewayStorage storage $ = _getGatewayStorage();
         uint256 _totalSupply = $.peggedToken.totalSupply();
-        uint256 _amoSupply = $.amoSupply;
-        uint256 _userSupply = _totalSupply - _amoSupply;
         uint256 _mintLimit = $.mintLimit;
-        if (_mintLimit <= _userSupply) return 0;
+        if (_mintLimit <= _totalSupply) return 0;
         unchecked {
-            return _mintLimit - _userSupply;
+            return _mintLimit - _totalSupply;
         }
     }
 

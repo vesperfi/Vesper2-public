@@ -110,7 +110,7 @@ contract VesperUSD_E2E_Test is Test {
         assertEq(IERC20(USDC).balanceOf(alice), _expectedUsdcOut);
     }
 
-    function test_mint_excess_after_yield() public {
+    function test_harvest_excess_after_yield() public {
         uint256 _usdcAmount = 100e6; // 100 USDC
         deal(USDC, alice, _usdcAmount);
 
@@ -130,20 +130,20 @@ contract VesperUSD_E2E_Test is Test {
 
         // Step 3: Verify reserve increased due to yield
         uint256 _reserveAfterYield = treasury.reserve();
-        uint256 _supplyBeforeMint = VesperUSD.totalSupply();
-        uint256 _excess = _reserveAfterYield - _supplyBeforeMint;
+        uint256 _supplyBeforeHarvest = VesperUSD.totalSupply();
+        uint256 _excess = _reserveAfterYield - _supplyBeforeHarvest;
         assertGt(_excess, 0);
 
-        // Step 4: Set AMO mint limit and owner mints the excess reserve
-        uint256 _mintAmount = _excess;
+        // Step 4: Harvest the excess collateral out of the reserve
+        uint256 _ownerUsdcBefore = IERC20(USDC).balanceOf(owner);
         vm.prank(owner);
-        gateway.updateAmoMintLimit(_mintAmount);
-        vm.prank(owner);
-        gateway.mintToAMO(_mintAmount, owner);
+        uint256 _harvested = treasury.harvest(USDC, owner);
 
-        // Step 5: Verify mint captured excess correctly
-        assertEq(VesperUSD.balanceOf(owner), _mintAmount);
-        assertEq(VesperUSD.totalSupply(), _supplyBeforeMint + _mintAmount);
-        assertEq(treasury.reserve(), VesperUSD.totalSupply());
+        // Step 5: Verify the harvest took the excess and left the supply fully backed
+        assertGt(_harvested, 0);
+        assertEq(IERC20(USDC).balanceOf(owner), _ownerUsdcBefore + _harvested);
+        assertEq(VesperUSD.totalSupply(), _supplyBeforeHarvest);
+        // Excess is valued in 18 decimals and paid in 6, so a sub-unit remainder stays behind
+        assertApproxEqAbs(treasury.reserve(), VesperUSD.totalSupply(), 1e12);
     }
 }

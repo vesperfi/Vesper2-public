@@ -109,7 +109,7 @@ contract VesperBTC_E2E_Test is Test {
         assertEq(IERC20(cbBTC).balanceOf(alice), expectedCbBtcOut);
     }
 
-    function test_mint_excess_after_yield() public {
+    function test_harvest_excess_after_yield() public {
         uint256 cbBtcAmount = 1e8; // 1 cbBTC
         deal(cbBTC, alice, cbBtcAmount);
 
@@ -126,15 +126,17 @@ contract VesperBTC_E2E_Test is Test {
         deal(cbBTC, address(cbBtcVault), IERC20(cbBTC).balanceOf(address(cbBtcVault)) + yieldAmount);
 
         uint256 reserveAfterYield = treasury.reserve();
-        uint256 supplyBeforeMint = VesperBTC.totalSupply();
-        uint256 excess = reserveAfterYield - supplyBeforeMint;
+        uint256 supplyBeforeHarvest = VesperBTC.totalSupply();
+        uint256 excess = reserveAfterYield - supplyBeforeHarvest;
         assertGt(excess, 0);
 
-        gateway.updateAmoMintLimit(excess);
-        gateway.mintToAMO(excess, owner);
+        uint256 ownerCbBtcBefore = IERC20(cbBTC).balanceOf(owner);
+        uint256 harvested = treasury.harvest(cbBTC, owner);
 
-        assertEq(VesperBTC.balanceOf(owner), excess);
-        assertEq(VesperBTC.totalSupply(), supplyBeforeMint + excess);
-        assertEq(treasury.reserve(), VesperBTC.totalSupply());
+        assertGt(harvested, 0);
+        assertEq(IERC20(cbBTC).balanceOf(owner), ownerCbBtcBefore + harvested);
+        assertEq(VesperBTC.totalSupply(), supplyBeforeHarvest);
+        // Excess is valued in 18 decimals and paid in 8, so a sub-unit remainder stays behind
+        assertApproxEqAbs(treasury.reserve(), VesperBTC.totalSupply(), 1e10);
     }
 }
