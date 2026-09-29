@@ -66,7 +66,7 @@ export const saveForMultiSigBatchExecution = async (rawTx: MultiSigTx): Promise<
     const current = JSON.parse(file.toString()) as MetaTransactionData[]
 
     const alreadyStored = current.find(
-      (i: MetaTransactionData) => i.to == tx.to && i.data == tx.data && i.value == tx.value
+      (i: MetaTransactionData) => i.to == tx.to && i.data == tx.data && i.value == tx.value,
     )
 
     if (alreadyStored) {
@@ -144,7 +144,7 @@ const proposeSafeTransaction = async (hre: HardhatRuntimeEnvironment, txs: MetaT
     log(chalk.blue(`MultiSig tx '${safeTxHash}' was proposed.`))
     log(chalk.blue('Wait for tx to confirm (at least 2 confirmations is recommended).'))
     log(chalk.blue('After confirmation, you must run the deployment again.'))
-    log(chalk.blue("That way the `hardhat-deploy` will be able to catch the changes and update `deployments/` files."))
+    log(chalk.blue('That way the `hardhat-deploy` will be able to catch the changes and update `deployments/` files.'))
   }
 }
 
@@ -181,7 +181,7 @@ export const executeBatchUsingMultisig = async (hre: HardhatRuntimeEnvironment):
  */
 export const executeForcedTxUsingMultiSig = async (
   hre: HardhatRuntimeEnvironment,
-  rawTx: MultiSigTx
+  rawTx: MultiSigTx,
 ): Promise<void> => {
   await saveForMultiSigBatchExecution(rawTx)
   await executeBatchUsingMultisig(hre)

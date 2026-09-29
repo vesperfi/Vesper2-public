@@ -21,14 +21,13 @@ dotenv.config()
 const accounts = process.env.PRIVATE_KEY
   ? [process.env.PRIVATE_KEY]
   : process.env.MNEMONIC
-  ? {mnemonic: process.env.MNEMONIC}
-  : undefined
+    ? {mnemonic: process.env.MNEMONIC}
+    : undefined
 const deployer = process.env.DEPLOYER || 0
 
 // Hardhat do not support adding chainId at runtime. Only way to set it in hardhat-config.js
 // More info https://github.com/NomicFoundation/hardhat/issues/2167
 function resolveChainId() {
-  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
   const FORK_CHAIN = process.env.FORK_CHAIN || 'ethereum'
   const deploy = ['deploy/scripts/ethereum']
 

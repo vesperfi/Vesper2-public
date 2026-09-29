@@ -56,11 +56,7 @@ contract CheckMorphoMarket is Script {
 
         // 4. Get borrow rate from IRM
         MarketParams memory params = MarketParams({
-            loanToken: loanToken,
-            collateralToken: collateralToken,
-            oracle: oracle,
-            irm: irm,
-            lltv: lltv
+            loanToken: loanToken, collateralToken: collateralToken, oracle: oracle, irm: irm, lltv: lltv
         });
 
         Market memory mkt = Market({

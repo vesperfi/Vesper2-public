@@ -1,13 +1,6 @@
 {
   "printWidth": 120,
-  "overrides": [
-    {
-      "files": ["test/*.ts", "test/**/*.ts", "tasks/*.ts", "*.ts", ".solcover.js"],
-      "options": {
-        "semi": false,
-        "singleQuote": true
-      }
-    }
-  ],
-  "bracketSpacing": false
+  "bracketSpacing": false,
+  "semi": false,
+  "singleQuote": true
 }

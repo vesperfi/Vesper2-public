@@ -24,8 +24,13 @@ contract YieldDistributorHandler is Test {
 
     uint256 constant UNIT = 1e6;
 
-    constructor(YieldDistributor yieldDistributor_, StakingVault vault_, MockERC20 vusd_, address owner_, address distributor_)
-    {
+    constructor(
+        YieldDistributor yieldDistributor_,
+        StakingVault vault_,
+        MockERC20 vusd_,
+        address owner_,
+        address distributor_
+    ) {
         yieldDistributor = yieldDistributor_;
         vault = vault_;
         vusd = vusd_;
@@ -144,11 +149,7 @@ contract YieldDistributorInvariantTest is Test {
 
     /// @notice Invariant: Total pulled should never exceed total distributed
     function invariant_pulledNeverExceedsDistributed() public view {
-        assertLe(
-            handler.ghost_totalPulled(),
-            handler.ghost_totalDistributed(),
-            "Pulled more than distributed"
-        );
+        assertLe(handler.ghost_totalPulled(), handler.ghost_totalDistributed(), "Pulled more than distributed");
     }
 
     /// @notice Invariant: Pending yield + pulled should equal distributed (minus precision loss)

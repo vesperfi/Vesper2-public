@@ -1,1 +1,11 @@
 contracts/dependencies/**
+*.sol
+artifacts/
+cache/
+cache_forge/
+deployments/
+lib/
+out/
+typechain/
+package-lock.json
+releases/
