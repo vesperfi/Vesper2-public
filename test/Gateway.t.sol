@@ -1168,6 +1168,33 @@ contract GatewayTest is Test {
         assertEq(VesperUSD.balanceOf(address(gateway)), 0, "Gateway should have 0 VesperUSD");
     }
 
+    function test_redeem_afterRequest_revertIfBlacklisted() public {
+        uint256 VesperUSDAmount = 100e18;
+
+        mintPeggedToken(alice, VesperUSDAmount);
+        vm.startPrank(alice);
+        VesperUSD.approve(address(gateway), VesperUSDAmount);
+        gateway.requestRedeem(VesperUSDAmount);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 7 days + 1);
+        mockOracle.updatePrice(0.999e8);
+
+        VesperUSD.addToBlacklist(alice);
+
+        uint256 _tokenAmount = gateway.previewRedeem(token, VesperUSDAmount);
+        vm.startPrank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Gateway.Blacklisted.selector, alice));
+        gateway.redeem(token, VesperUSDAmount, 0, bob);
+        vm.expectRevert(abi.encodeWithSelector(Gateway.Blacklisted.selector, alice));
+        gateway.withdraw(token, _tokenAmount, type(uint256).max, bob);
+        vm.stopPrank();
+
+        (uint256 _locked,) = gateway.getRedeemRequest(alice);
+        assertEq(_locked, VesperUSDAmount, "Request should remain locked");
+        assertEq(VesperUSD.balanceOf(address(gateway)), VesperUSDAmount, "Gateway should still hold locked VesperUSD");
+    }
+
     function test_redeem_afterRequest_partialAmount() public {
         uint256 VesperUSDAmount = 100e18;
         uint256 redeemAmount = 60e18;
