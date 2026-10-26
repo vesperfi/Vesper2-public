@@ -55,7 +55,7 @@ echo -n "Press <ENTER> to continue (Ctrl+C to cancel): "
 read
 
 # Clean old artifacts
-rm -rf artifacts/ cache/ multisig.batch.tmp.json
+rm -rf artifacts/ cache/
 
 # Run forked node
 if [[ -n "$block" ]]; then

@@ -1,4 +1,6 @@
 import {HardhatUserConfig} from 'hardhat/types'
+import {task} from 'hardhat/config'
+import {registerSafeTasks} from '@bloq/safe-ops/hardhat'
 import '@nomicfoundation/hardhat-foundry'
 import '@nomicfoundation/hardhat-chai-matchers'
 import '@nomiclabs/hardhat-ethers'
@@ -14,9 +16,14 @@ import './tasks/create-release'
 import './tasks/handoff'
 import './tasks/impersonate-deployer'
 import './tasks/roles'
+import './tasks/upgrade-snapshot'
+import './tasks/validate-upgrades'
 import dotenv from 'dotenv'
 
 dotenv.config()
+
+// safe:list, safe:propose, safe:rehearse and safe:discard for the batches deploy scripts stage in safe-batches/
+registerSafeTasks(task)
 
 const accounts = process.env.PRIVATE_KEY
   ? [process.env.PRIVATE_KEY]

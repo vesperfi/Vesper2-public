@@ -38,6 +38,9 @@ coverage.json
 deployments/localhost
 deployments/hardhat
 
+# Pending Safe batch
+safe-batches/
+
 # Generated Safe Transaction Builder batches from the `handoff` task (import into the Safe, then discard)
 handoff/
 

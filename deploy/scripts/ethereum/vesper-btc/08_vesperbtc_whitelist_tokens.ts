@@ -1,7 +1,7 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
-import {saveForMultiSigBatchExecution} from '../../../helpers/gnosis-safe'
+import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 import Address from '../../../helpers/address'
 
 const {VesperBTCTreasury, FixedPriceFeedAdapter, DerivedPriceFeedAdapter} = ContractAliases
@@ -26,7 +26,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   }
 
   const {deployments, getNamedAccounts} = hre
-  const {read, execute, catchUnknownSigner, get} = deployments
+  const {read, execute, get} = deployments
   const {deployer} = await getNamedAccounts()
 
   const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
@@ -68,14 +68,9 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
       console.log(`  Oracle: ${oracle}`)
       console.log(`  Stale Period: ${stalePeriod} seconds (${stalePeriod / 3600} hours)`)
 
-      const multiSigTx = await catchUnknownSigner(
+      await stageSafeTx(hre, () =>
         execute(VesperBTCTreasury, {from: admin, log: true}, 'addToWhitelist', token, vault, oracle, stalePeriod),
-        {log: true},
       )
-
-      if (multiSigTx) {
-        await saveForMultiSigBatchExecution(multiSigTx)
-      }
     } else {
       console.log(`${name} is already whitelisted in VesperBTCTreasury`)
     }
