@@ -2,7 +2,7 @@ import chalk from 'chalk'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {Deployment} from 'hardhat-deploy/types'
 import Address from './address'
-import {proposeStagedSafeBatches, stageSafeTx} from '@bloq/safe-ops/hardhat'
+import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 import {assertUpgradeSafety} from '@bloq/upgrade-safety'
 import {getImplementation, getProxyAdmin} from './eip1967'
 import {UpgradableContracts, NonUpgradableContracts, ContractAliases} from '../config'
@@ -10,17 +10,6 @@ import {UpgradableContracts, NonUpgradableContracts, ContractAliases} from '../c
 const {GOVERNOR} = Address
 
 const {log} = console
-
-// Stages `action` for its Safe when hardhat-deploy can't sign for its `from`. With `force`, proposes the staged
-// batch right away (on a fork, executes it through the Safe) and stops the deploy, so a later script can rely on it
-const stageOwnerTx = async (hre: HardhatRuntimeEnvironment, action: () => Promise<unknown>, force?: boolean) => {
-  const staged = await stageSafeTx(hre, action)
-  if (staged && force) {
-    await proposeStagedSafeBatches(hre)
-    process.exit()
-  }
-  return staged
-}
 
 /**
  * Contract configuration for upgradeable contracts
@@ -38,9 +27,6 @@ interface DeployUpgradableFunctionProps {
   contractConfig: ContractConfig
   initializeArgs: unknown[]
   methodName?: string
-  // If true, doesn't add upgrade tx to batch but requires multi sig to run it immediately
-  // It's needed when a later script must execute after this upgrade
-  force?: boolean
 }
 
 /**
@@ -66,7 +52,6 @@ interface DeployUpgradableFunctionProps {
  * @param contractConfig - Contract name and alias
  * @param initializeArgs - Arguments for the initialize function
  * @param methodName - Initialize method name (default: 'initialize')
- * @param force - If true, execute multisig tx immediately
  * @returns Deployed contract address and implementation address
  */
 export const deployUpgradable = async ({
@@ -74,7 +59,6 @@ export const deployUpgradable = async ({
   contractConfig,
   initializeArgs,
   methodName = 'initialize',
-  force,
 }: DeployUpgradableFunctionProps): Promise<{
   address: string
   implementationAddress?: string | undefined
@@ -194,7 +178,7 @@ export const deployUpgradable = async ({
         newImplAddress,
         '0x',
       )
-    if (await stageOwnerTx(hre, executeFn, force)) {
+    if (await stageSafeTx(hre, executeFn)) {
       log(
         chalk.yellow(
           `  ⧗ ${alias} upgrade QUEUED for the Safe batch — owner ${proxyAdminOwner} can't sign here. ` +
@@ -240,8 +224,6 @@ interface UpdateParamProps {
   // Custom comparison function for complex cases
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   isCurrentValueUpdated?: (currentValue: any, newValue: any) => boolean
-  // If true, execute multisig tx immediately
-  force?: boolean
   // Optional: specify the governor/owner address for the contract
   // If not provided, will try to read from contract's owner() or governor()
   governorOverride?: string
@@ -268,7 +250,6 @@ export const updateParamIfNeeded = async (
     writeMethod,
     writeArgs,
     isCurrentValueUpdated = defaultIsCurrentValueUpdated,
-    force,
     governorOverride,
   }: UpdateParamProps,
 ): Promise<void> => {
@@ -317,7 +298,7 @@ export const updateParamIfNeeded = async (
           : execute(contractAlias, {from: governor, log: true}, writeMethod)
       }
 
-      await stageOwnerTx(hre, doExecute, force)
+      await stageSafeTx(hre, doExecute)
     }
   } catch (e) {
     log(chalk.red(`The function ${contractAlias}.${writeMethod}() failed.`))
@@ -388,6 +369,6 @@ export const grantRoleIfNeeded = async (
       admin = GOVERNOR
     }
 
-    await stageOwnerTx(hre, () => execute(contractAlias, {from: admin, log: true}, 'grantRole', role, account))
+    await stageSafeTx(hre, () => execute(contractAlias, {from: admin, log: true}, 'grantRole', role, account))
   }
 }

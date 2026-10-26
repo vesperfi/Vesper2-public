@@ -28,12 +28,11 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     return
   }
 
-  const {deployments, getNamedAccounts} = hre
+  const {deployments} = hre
   const {read, execute, get} = deployments
-  const {deployer} = await getNamedAccounts()
 
-  // Use deployer on local networks, GOVERNOR on production
-  const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
+  // The Treasury's default admin: the deployer before the handoff, the Safe after it (calls from the Safe are staged)
+  const admin: string = await read(VesperETHTreasury, 'defaultAdmin')
 
   const {address: wethOracleAddress} = await get(WethPriceFeedAdapter)
 

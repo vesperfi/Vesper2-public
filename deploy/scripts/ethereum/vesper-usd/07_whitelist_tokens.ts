@@ -2,7 +2,6 @@ import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
-import Address from '../../../helpers/address'
 
 const {VesperUSDTreasury, UsdcPriceFeedAdapter} = ContractAliases
 
@@ -40,12 +39,11 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     return
   }
 
-  const {deployments, getNamedAccounts} = hre
+  const {deployments} = hre
   const {read, execute, get} = deployments
-  const {deployer} = await getNamedAccounts()
 
-  // Use deployer on local networks, GOVERNOR on production
-  const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
+  // The Treasury's default admin: the deployer before the handoff, the Safe after it (calls from the Safe are staged)
+  const admin: string = await read(VesperUSDTreasury, 'defaultAdmin')
 
   // Resolve oracles from deployed adapters (USDC -> FixedPriceFeedAdapter @ 1.0)
   const {address: usdcOracle} = await get(UsdcPriceFeedAdapter)
