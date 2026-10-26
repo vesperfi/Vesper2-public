@@ -9,19 +9,19 @@ set -e
 # Usage: ./scripts/run-e2e-tests.sh [release-file] [network]
 #
 # Arguments:
-#   release-file  - Release JSON file under releases/ (default: vesper-usd/ethereum-1.0.0.json)
+#   release-file  - Release JSON file under releases/ (default: vesper-usd/ethereum-latest.json)
 #   network       - Network to fork: mainnet (default: mainnet)
 #
 # Examples:
 #   ./scripts/run-e2e-tests.sh                                    # Uses defaults
-#   ./scripts/run-e2e-tests.sh ethereum-1.0.0-beta.2.json         # Specific release
-#   ./scripts/run-e2e-tests.sh ethereum-1.0.0-beta.1.json mainnet # Explicit network
+#   ./scripts/run-e2e-tests.sh vesper-eth/ethereum-latest.json             # Latest ETHv release
+#   ./scripts/run-e2e-tests.sh vesper-usd/ethereum-1.1.1.json ethereum     # Specific release, explicit network
 #
 # Environment Variables (set in .env):
 #   ETHEREUM_NODE_URL     - RPC URL for ethereum fork (required)
 #   MAINNET_BLOCK_NUMBER - Block number to fork from (optional)
 
-RELEASE_FILE=${1:-"vesper-usd/ethereum-1.1.0.json"}
+RELEASE_FILE=${1:-"vesper-usd/ethereum-latest.json"}
 NETWORK=${2:-"ethereum"}
 NODE_PID=""
 NODE_LOG="/tmp/hardhat-node-e2e.log"

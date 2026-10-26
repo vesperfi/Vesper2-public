@@ -72,6 +72,11 @@ Only `Gateway`, `StakingVault` and `YieldDistributor` are upgradeable. Each prox
    to overwrite an existing version, or to run while an upgrade queued for the Safe is not live yet: manifests are
    immutable. An implementation upgrade is a patch bump.
 
+   It also overwrites `releases/<instance>/<network>-latest.json` with the same content (never with an older
+   version), so `git diff releases/` before committing, and the release PR, show exactly what changed since the
+   previous release; `git log -p releases/vesper-usd/ethereum-latest.json` is the release history. The e2e tests
+   default to it.
+
 Roles and whitelist entries are not enumerable on-chain, so the snapshot and the fork tests also read a fixed list of
 accounts known to hold them (`KNOWN_ACCOUNTS` in `tasks/upgrade-snapshot.ts`, `_knownAccounts()` in the fork test).
 Add an account to both when it is granted a role or whitelisted.
