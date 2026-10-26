@@ -1,8 +1,7 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
-import {saveForMultiSigBatchExecution} from '../../../helpers/gnosis-safe'
-import Address from '../../../helpers/address'
+import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 
 const {VesperUSDTreasury, UsdcPriceFeedAdapter} = ContractAliases
 
@@ -40,12 +39,11 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     return
   }
 
-  const {deployments, getNamedAccounts} = hre
-  const {read, execute, catchUnknownSigner, get} = deployments
-  const {deployer} = await getNamedAccounts()
+  const {deployments} = hre
+  const {read, execute, get} = deployments
 
-  // Use deployer on local networks, GOVERNOR on production
-  const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
+  // The Treasury's default admin: the deployer before the handoff, the Safe after it (calls from the Safe are staged)
+  const admin: string = await read(VesperUSDTreasury, 'defaultAdmin')
 
   // Resolve oracles from deployed adapters (USDC -> FixedPriceFeedAdapter @ 1.0)
   const {address: usdcOracle} = await get(UsdcPriceFeedAdapter)
@@ -74,14 +72,9 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
       console.log(`  Oracle: ${oracle}`)
       console.log(`  Stale Period: ${stalePeriod} seconds (${stalePeriod / 3600} hours)`)
 
-      const multiSigTx = await catchUnknownSigner(
+      await stageSafeTx(hre, () =>
         execute(VesperUSDTreasury, {from: admin, log: true}, 'addToWhitelist', token, vault, oracle, stalePeriod),
-        {log: true},
       )
-
-      if (multiSigTx) {
-        await saveForMultiSigBatchExecution(multiSigTx)
-      }
     } else {
       console.log(`${name} is already whitelisted in Treasury`)
     }

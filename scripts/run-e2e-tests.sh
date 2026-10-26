@@ -86,7 +86,7 @@ echo "  Log: $NODE_LOG"
 echo ""
 
 # Clean old artifacts
-rm -rf artifacts/ cache/ multisig.batch.tmp.json
+rm -rf artifacts/ cache/
 
 # Start forked node in background
 if [[ -n "$block" ]]; then

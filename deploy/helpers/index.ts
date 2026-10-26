@@ -2,18 +2,14 @@ import chalk from 'chalk'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {Deployment} from 'hardhat-deploy/types'
 import Address from './address'
-import {executeForcedTxUsingMultiSig, saveForMultiSigBatchExecution} from './gnosis-safe'
+import {stageSafeTx} from '@bloq/safe-ops/hardhat'
+import {assertUpgradeSafety} from '@bloq/upgrade-safety'
+import {getImplementation, getProxyAdmin} from './eip1967'
 import {UpgradableContracts, NonUpgradableContracts, ContractAliases} from '../config'
 
 const {GOVERNOR} = Address
 
 const {log} = console
-
-// ERC-1967 implementation slot
-const IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc'
-
-// ERC-1967 admin slot
-const ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103'
 
 /**
  * Contract configuration for upgradeable contracts
@@ -31,25 +27,6 @@ interface DeployUpgradableFunctionProps {
   contractConfig: ContractConfig
   initializeArgs: unknown[]
   methodName?: string
-  // If true, doesn't add upgrade tx to batch but requires multi sig to run it immediately
-  // It's needed when a later script must execute after this upgrade
-  force?: boolean
-}
-
-/**
- * Get implementation address from proxy's ERC-1967 slot
- */
-const getImplementation = async (hre: HardhatRuntimeEnvironment, proxyAddress: string): Promise<string> => {
-  const implementationStorage = await hre.ethers.provider.getStorageAt(proxyAddress, IMPLEMENTATION_SLOT)
-  return hre.ethers.utils.getAddress(`0x${implementationStorage.slice(-40)}`)
-}
-
-/**
- * Get ProxyAdmin address from proxy's ERC-1967 slot
- */
-const getProxyAdmin = async (hre: HardhatRuntimeEnvironment, proxyAddress: string): Promise<string> => {
-  const adminStorage = await hre.ethers.provider.getStorageAt(proxyAddress, ADMIN_SLOT)
-  return hre.ethers.utils.getAddress(`0x${adminStorage.slice(-40)}`)
 }
 
 /**
@@ -75,7 +52,6 @@ const getProxyAdmin = async (hre: HardhatRuntimeEnvironment, proxyAddress: strin
  * @param contractConfig - Contract name and alias
  * @param initializeArgs - Arguments for the initialize function
  * @param methodName - Initialize method name (default: 'initialize')
- * @param force - If true, execute multisig tx immediately
  * @returns Deployed contract address and implementation address
  */
 export const deployUpgradable = async ({
@@ -83,13 +59,12 @@ export const deployUpgradable = async ({
   contractConfig,
   initializeArgs,
   methodName = 'initialize',
-  force,
 }: DeployUpgradableFunctionProps): Promise<{
   address: string
   implementationAddress?: string | undefined
 }> => {
   const {
-    deployments: {deploy, save, getOrNull, catchUnknownSigner, execute},
+    deployments: {deploy, save, getOrNull, fetchIfDifferent, execute, read},
     getNamedAccounts,
     ethers,
   } = hre
@@ -103,6 +78,21 @@ export const deployUpgradable = async ({
   const proxyAlias = `${alias}_Proxy`
   const proxyAdminAlias = `${alias}_ProxyAdmin`
 
+  // Deploying the implementation changes neither the proxy nor its live implementation, so read them once
+  const proxyDeployment: Deployment | null = await getOrNull(proxyAlias)
+  const currentImpl = proxyDeployment && (await getImplementation(ethers.provider, proxyDeployment.address))
+
+  // 0. Never deploy or queue an upgrade the Safe would sign blindly: before spending gas or overwriting the
+  // implementation artifact, the new layout must be compatible with the live one
+  if (proxyDeployment) {
+    const {differences} = await fetchIfDifferent(implementationAlias, {contract, from: deployer})
+    const recordedImpl = (await getOrNull(implementationAlias))?.address
+    if (differences || !recordedImpl || ethers.utils.getAddress(recordedImpl) !== currentImpl) {
+      const {reference} = await assertUpgradeSafety(hre, proxyDeployment.address, contract, {kind: 'transparent'})
+      log(chalk.green(`${alias}: storage layout compatible with live ${reference}`))
+    }
+  }
+
   // 1. Deploy implementation
   const implDeployment = await deploy(implementationAlias, {
     contract,
@@ -110,9 +100,7 @@ export const deployUpgradable = async ({
     log: true,
   })
 
-  // 2. Check if proxy already exists
-  const proxyDeployment: Deployment | null = await getOrNull(proxyAlias)
-
+  // 2. Deploy the proxy if it doesn't exist yet
   if (!proxyDeployment) {
     // First deployment - create new proxy
 
@@ -131,7 +119,7 @@ export const deployUpgradable = async ({
     })
 
     // Get the auto-created ProxyAdmin address from ERC-1967 slot
-    const proxyAdmin = await getProxyAdmin(hre, proxyDeployResult.address)
+    const proxyAdmin = await getProxyAdmin(ethers.provider, proxyDeployResult.address)
     log(chalk.green(`  ProxyAdmin (auto-created): ${proxyAdmin}`))
 
     // Save ProxyAdmin deployment for reference
@@ -165,7 +153,6 @@ export const deployUpgradable = async ({
   }
 
   // Proxy exists - check if upgrade is needed
-  const currentImpl = await getImplementation(hre, proxyDeployment.address)
   const newImplAddress = ethers.utils.getAddress(implDeployment.address)
 
   if (currentImpl !== newImplAddress) {
@@ -174,36 +161,31 @@ export const deployUpgradable = async ({
     log(chalk.yellow(`  New implementation: ${newImplAddress}`))
 
     // Get the ProxyAdmin address
-    const proxyAdmin = await getProxyAdmin(hre, proxyDeployment.address)
+    const proxyAdmin = await getProxyAdmin(ethers.provider, proxyDeployment.address)
     log(chalk.yellow(`  ProxyAdmin: ${proxyAdmin}`))
 
-    // Upgrade via ProxyAdmin.upgradeAndCall, sent BY the ProxyAdmin owner. Use hardhat-deploy's
-    // `execute` (it honors the named `owner`, unlike raw ethers which would default to account[0])
+    // Upgrade via ProxyAdmin.upgradeAndCall, sent BY the ProxyAdmin's live owner rather than `owner`: on a fork
+    // `owner` is the deployer, not the Safe that owns the live ProxyAdmin, so the upgrade must be queued for the Safe
+    // just as on mainnet. Use hardhat-deploy's `execute` (it honors `from`, unlike raw ethers which would default to
+    // account[0] and revert OwnableUnauthorizedAccount against a Safe-owned ProxyAdmin).
+    const proxyAdminOwner: string = await read(proxyAdminAlias, 'owner')
     const executeFn = () =>
       execute(
         proxyAdminAlias,
-        {from: owner, log: true},
+        {from: proxyAdminOwner, log: true},
         'upgradeAndCall',
         proxyDeployment.address,
         newImplAddress,
         '0x',
       )
-    const multiSigTx = await catchUnknownSigner(executeFn, {log: true})
-
-    if (multiSigTx) {
-      if (force) {
-        await executeForcedTxUsingMultiSig(hre, multiSigTx)
-        log(chalk.green(`  ✓ Upgraded ${alias} via multisig → ${newImplAddress}`))
-      } else {
-        await saveForMultiSigBatchExecution(multiSigTx)
-        log(
-          chalk.yellow(
-            `  ⧗ ${alias} upgrade QUEUED for the Safe batch — owner ${owner} can't sign here. ` +
-              `Confirm & execute the batch in the Safe to apply the upgrade on-chain, then re-run the deploy to ` +
-              `reconcile/continue (local record was updated optimistically).`,
-          ),
-        )
-      }
+    if (await stageSafeTx(hre, executeFn)) {
+      log(
+        chalk.yellow(
+          `  ⧗ ${alias} upgrade QUEUED for the Safe batch — owner ${proxyAdminOwner} can't sign here. ` +
+            `Confirm & execute the batch in the Safe to apply the upgrade on-chain, then re-run the deploy to ` +
+            `reconcile/continue (local record was updated optimistically).`,
+        ),
+      )
     } else {
       log(chalk.green(`  ✓ Upgraded ${alias} → ${newImplAddress}`))
     }
@@ -242,8 +224,6 @@ interface UpdateParamProps {
   // Custom comparison function for complex cases
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   isCurrentValueUpdated?: (currentValue: any, newValue: any) => boolean
-  // If true, execute multisig tx immediately
-  force?: boolean
   // Optional: specify the governor/owner address for the contract
   // If not provided, will try to read from contract's owner() or governor()
   governorOverride?: string
@@ -270,12 +250,11 @@ export const updateParamIfNeeded = async (
     writeMethod,
     writeArgs,
     isCurrentValueUpdated = defaultIsCurrentValueUpdated,
-    force,
     governorOverride,
   }: UpdateParamProps,
 ): Promise<void> => {
   const {deployments} = hre
-  const {read, execute, catchUnknownSigner} = deployments
+  const {read, execute} = deployments
 
   try {
     const currentValue = readArgs
@@ -319,17 +298,7 @@ export const updateParamIfNeeded = async (
           : execute(contractAlias, {from: governor, log: true}, writeMethod)
       }
 
-      const multiSigTx = await catchUnknownSigner(doExecute, {
-        log: true,
-      })
-
-      if (multiSigTx) {
-        if (force) {
-          await executeForcedTxUsingMultiSig(hre, multiSigTx)
-        } else {
-          await saveForMultiSigBatchExecution(multiSigTx)
-        }
-      }
+      await stageSafeTx(hre, doExecute)
     }
   } catch (e) {
     log(chalk.red(`The function ${contractAlias}.${writeMethod}() failed.`))
@@ -364,6 +333,9 @@ export const deployNonUpgradeable = async (
     from: deployer,
     args,
     log: true,
+    // Immutable core is never redeployed on bytecode drift (e.g. an OZ bump); already-deployed
+    // wins over bytecode equality. New contracts (no prior record) still deploy.
+    skipIfAlreadyDeployed: true,
   })
 
   return {address: result.address}
@@ -384,7 +356,7 @@ export const grantRoleIfNeeded = async (
   account: string,
 ): Promise<void> => {
   const {deployments} = hre
-  const {read, execute, catchUnknownSigner} = deployments
+  const {read, execute} = deployments
 
   const hasRole = await read(contractAlias, 'hasRole', role, account)
 
@@ -397,13 +369,6 @@ export const grantRoleIfNeeded = async (
       admin = GOVERNOR
     }
 
-    const multiSigTx = await catchUnknownSigner(
-      execute(contractAlias, {from: admin, log: true}, 'grantRole', role, account),
-      {log: true},
-    )
-
-    if (multiSigTx) {
-      await saveForMultiSigBatchExecution(multiSigTx)
-    }
+    await stageSafeTx(hre, () => execute(contractAlias, {from: admin, log: true}, 'grantRole', role, account))
   }
 }
