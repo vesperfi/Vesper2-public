@@ -109,6 +109,11 @@ const setupForkAndRoles = async (
   if (!(await yieldDistributor.hasRole(DISTRIBUTOR_ROLE, deployer.address))) {
     await yieldDistributor.connect(ownerSigner).grantRole(DISTRIBUTOR_ROLE, deployer.address)
   }
+  // updateOracle below needs it; the Safe owner doesn't hold it (the deployer did in 1.1.0)
+  const MAINTAINER_ROLE = await treasury.MAINTAINER_ROLE()
+  if (!(await treasury.hasRole(MAINTAINER_ROLE, owner))) {
+    await treasury.connect(ownerSigner).grantRole(MAINTAINER_ROLE, owner)
+  }
 
   // Extend stale periods to max (72 hours)
   const MAX_STALE_PERIOD = 72 * 60 * 60
