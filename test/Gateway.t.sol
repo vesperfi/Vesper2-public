@@ -84,7 +84,7 @@ contract GatewayTest is Test {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8);
         mintFee = bound(mintFee, 0, gateway.MAX_FEE_BPS());
-        tokenAmount = bound(tokenAmount, 0, type(uint128).max);
+        tokenAmount = bound(tokenAmount, 1, type(uint128).max);
         // Setup test conditions
         mockOracle.updatePrice(price);
         gateway.updateMintFee(token, mintFee);
@@ -154,12 +154,17 @@ contract GatewayTest is Test {
         gateway.deposit(address(token), amt, 0, address(this));
     }
 
+    function test_deposit_revertIfAmountIsZero() public {
+        vm.expectRevert(Gateway.AmountIsZero.selector);
+        gateway.deposit(token, 0, 0, alice);
+    }
+
     // --- mint ---
     function testFuzz_mint(int256 price, uint256 mintFee, uint256 VesperUSDAmount) public {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8);
         mintFee = bound(mintFee, 0, gateway.MAX_FEE_BPS());
-        VesperUSDAmount = bound(VesperUSDAmount, 0, type(uint256).max / 1e18);
+        VesperUSDAmount = bound(VesperUSDAmount, 1, type(uint256).max / 1e18);
 
         // Setup test conditions
         mockOracle.updatePrice(price);
@@ -182,6 +187,11 @@ contract GatewayTest is Test {
         // Verify tokens deposited in vault
         uint256 sharesAfter = mockVault.balanceOf(address(treasury));
         assertEq(sharesAfter, sharesBefore + mockVault.convertToShares(tokenAmount), "Incorrect shares in treasury");
+    }
+
+    function test_mint_revertIfAmountIsZero() public {
+        vm.expectRevert(Gateway.AmountIsZero.selector);
+        gateway.mint(token, 0, 0, alice);
     }
 
     function test_mint_revertIfTokenIsUnsupported() public {
@@ -232,7 +242,7 @@ contract GatewayTest is Test {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8);
         redeemFee = bound(redeemFee, 0, gateway.MAX_FEE_BPS());
-        VesperUSDAmount = bound(VesperUSDAmount, 0, type(uint256).max / 1e18);
+        VesperUSDAmount = bound(VesperUSDAmount, 1, type(uint256).max / 1e18);
 
         // Setup test conditions
         gateway.setWithdrawalDelayEnabled(false); // Disable withdrawal delay for instant redeem
@@ -297,7 +307,7 @@ contract GatewayTest is Test {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8);
         redeemFee = bound(redeemFee, 0, gateway.MAX_FEE_BPS());
-        tokenAmount = bound(tokenAmount, 0, type(uint128).max);
+        tokenAmount = bound(tokenAmount, 1, type(uint128).max);
 
         // Setup test conditions
         gateway.setWithdrawalDelayEnabled(false); // Disable withdrawal delay for instant withdraw
@@ -417,7 +427,7 @@ contract GatewayTest is Test {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8);
         mintFee = bound(mintFee, 0, gateway.MAX_FEE_BPS());
-        VesperUSDAmount = bound(VesperUSDAmount, 0, type(uint256).max / 1e18);
+        VesperUSDAmount = bound(VesperUSDAmount, 1, type(uint256).max / 1e18);
 
         // Setup test conditions
         mockOracle.updatePrice(price);
@@ -443,7 +453,7 @@ contract GatewayTest is Test {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8); // Price within 0.2% of $1
         redeemFee = bound(redeemFee, 0, gateway.MAX_FEE_BPS());
-        VesperUSDAmount = bound(VesperUSDAmount, 0, type(uint256).max / 1e18);
+        VesperUSDAmount = bound(VesperUSDAmount, 1, type(uint256).max / 1e18);
         // Setup test conditions
         mockOracle.updatePrice(price);
         gateway.updateRedeemFee(token, redeemFee);
@@ -485,7 +495,7 @@ contract GatewayTest is Test {
         // Bound inputs
         price = bound(price, 0.998e8, 1.002e8);
         redeemFee = bound(redeemFee, 0, gateway.MAX_FEE_BPS());
-        tokenAmount = bound(tokenAmount, 0, type(uint128).max);
+        tokenAmount = bound(tokenAmount, 1, type(uint128).max);
 
         // Setup test conditions
         mockOracle.updatePrice(price);
@@ -1156,6 +1166,33 @@ contract GatewayTest is Test {
 
         // Verify VesperUSD was burned from gateway
         assertEq(VesperUSD.balanceOf(address(gateway)), 0, "Gateway should have 0 VesperUSD");
+    }
+
+    function test_redeem_afterRequest_revertIfBlacklisted() public {
+        uint256 VesperUSDAmount = 100e18;
+
+        mintPeggedToken(alice, VesperUSDAmount);
+        vm.startPrank(alice);
+        VesperUSD.approve(address(gateway), VesperUSDAmount);
+        gateway.requestRedeem(VesperUSDAmount);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 7 days + 1);
+        mockOracle.updatePrice(0.999e8);
+
+        VesperUSD.addToBlacklist(alice);
+
+        uint256 _tokenAmount = gateway.previewRedeem(token, VesperUSDAmount);
+        vm.startPrank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Gateway.Blacklisted.selector, alice));
+        gateway.redeem(token, VesperUSDAmount, 0, bob);
+        vm.expectRevert(abi.encodeWithSelector(Gateway.Blacklisted.selector, alice));
+        gateway.withdraw(token, _tokenAmount, type(uint256).max, bob);
+        vm.stopPrank();
+
+        (uint256 _locked,) = gateway.getRedeemRequest(alice);
+        assertEq(_locked, VesperUSDAmount, "Request should remain locked");
+        assertEq(VesperUSD.balanceOf(address(gateway)), VesperUSDAmount, "Gateway should still hold locked VesperUSD");
     }
 
     function test_redeem_afterRequest_partialAmount() public {

@@ -91,6 +91,7 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
     error AccountNotWhitelisted(address account);
     error AddressIsZero();
     error AmountIsZero();
+    error Blacklisted(address account);
     error CallerNotWhitelisted(address caller);
     error ExceededMaxMint(uint256 requested, uint256 available);
     error ExceededMaxWithdraw(uint256 requested, uint256 available);
@@ -428,6 +429,8 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
     }
 
     /// @inheritdoc IGateway
+    /// @dev Book value, not liquidity: it relies on `Treasury.withdrawable`, so a withdrawal within it can still
+    ///      revert if the vault can't free that much at once.
     function maxWithdraw(address tokenOut_) public view returns (uint256) {
         return ITreasury(treasury()).withdrawable(tokenOut_);
     }
@@ -474,9 +477,10 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
 
     /**
      * @dev Handle token deposit and PeggedToken minting
-     * @custom:validation Checks mint limit and rejects fee-on-transfer tokens
+     * @custom:validation Checks mint limit and rejects zero amounts and fee-on-transfer tokens
      */
     function _executeDeposit(address tokenIn_, uint256 amountIn_, uint256 peggedTokenOut_, address receiver_) private {
+        if (amountIn_ == 0) revert AmountIsZero();
         uint256 _maxMintable = maxMint();
         if (peggedTokenOut_ > _maxMintable) revert ExceededMaxMint(peggedTokenOut_, _maxMintable);
 
@@ -551,14 +555,16 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         uint256 tokenAmountOut_,
         address receiver_
     ) private {
+        GatewayStorage storage $ = _getGatewayStorage();
+        IPeggedToken _token = $.peggedToken;
+        if (_token.isBlacklisted(msg.sender)) revert Blacklisted(msg.sender);
+
         // Validate treasury has sufficient withdrawable amount
         uint256 _maxWithdraw = maxWithdraw(tokenOut_);
         if (tokenAmountOut_ > _maxWithdraw) revert ExceededMaxWithdraw(tokenAmountOut_, _maxWithdraw);
 
-        GatewayStorage storage $ = _getGatewayStorage();
         RedeemRequest storage _request = $.redeemRequests[msg.sender];
         uint256 _lockedAmount = _request.amountLocked;
-        IPeggedToken _token = $.peggedToken;
 
         if (peggedTokenToBurn_ <= _lockedAmount) {
             // Case 1: Use only locked balance

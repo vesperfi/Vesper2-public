@@ -170,6 +170,30 @@ contract YieldManagerTest is Test {
         assertBackingInvariant();
     }
 
+    function test_harvestAndDistribute_priceAboveParWithinTolerance_nothingWithoutYield() public {
+        mockOracle.updatePrice(1.005e8);
+        assertEq(yieldManager.harvestable(), 0, "an above-par tick is not yield");
+
+        vm.prank(keeper);
+        vm.expectRevert(YieldManager.NothingHarvested.selector);
+        yieldManager.harvestAndDistribute(token, 0);
+    }
+
+    function test_harvestAndDistribute_priceAboveParWithinTolerance() public {
+        mockOracle.updatePrice(1.005e8);
+        createExcess(1_000e6);
+        assertEq(yieldManager.harvestable(), 1_000e18, "only the donated excess is harvestable");
+
+        // Harvest converts the 1_000 pegged excess at the par-capped price, which mints at par
+        vm.prank(keeper);
+        uint256 distributed = yieldManager.harvestAndDistribute(token, 1_000e18);
+
+        assertEq(distributed, 1_000e18, "distributed should equal the real excess");
+        assertEq(yieldManager.harvestable(), 0, "excess should be fully harvested");
+        mockOracle.updatePrice(1e8);
+        assertBackingInvariant();
+    }
+
     function test_harvestAndDistribute_revertIfPriceExceedsTolerance() public {
         createExcess(1_000e6);
         mockOracle.updatePrice(0.98e8); // 2% below par, beyond the treasury's 1% priceTolerance

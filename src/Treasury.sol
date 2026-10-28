@@ -48,6 +48,7 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
     error TreasuryNotMigrated();
     error UnsupportedToken(address);
     error WithdrawIsPaused(address);
+    error ZeroShares();
 
     /*/////////////////////////////////////////////////////////////
                         STATE VARIABLES
@@ -140,7 +141,7 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
         onlyRole(DEFAULT_ADMIN_ROLE)
     {
         if (token_ == address(0) || vault_ == address(0) || oracle_ == address(0)) revert AddressIsZero();
-        if (stalePeriod_ == 0) revert InvalidStalePeriod();
+        if (stalePeriod_ == 0 || stalePeriod_ > MAX_STALE_PERIOD) revert InvalidStalePeriod();
         if (_whitelistedTokens.length() >= MAX_WHITELISTED_TOKENS) revert MaxWhitelistedTokensReached();
         uint8 _decimals = IERC20Metadata(token_).decimals();
         if (_decimals > 18) revert InvalidTokenDecimals(_decimals);
@@ -170,7 +171,7 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
         if (!_whitelistedTokens.contains(token_)) revert UnsupportedToken(token_);
         if (!tokenConfig[token_].depositActive) revert DepositIsPaused(token_);
 
-        IERC4626(tokenConfig[token_].vault).deposit(amount_, address(this));
+        if (IERC4626(tokenConfig[token_].vault).deposit(amount_, address(this)) == 0) revert ZeroShares();
     }
 
     /**
@@ -258,7 +259,7 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
             amount_ = IERC20(token_).balanceOf(address(this));
         }
         if (amount_ > 0) {
-            IERC4626(tokenConfig[token_].vault).deposit(amount_, address(this));
+            if (IERC4626(tokenConfig[token_].vault).deposit(amount_, address(this)) == 0) revert ZeroShares();
         }
     }
 
@@ -417,6 +418,7 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
     /**
      * @notice Current withdrawable for given token.
      * If token is not supported by treasury it will return 0.
+     * @dev Book value, not liquidity: a withdrawal reverts if idle plus what the vault can free at once falls short.
      * @param token_ token address
      */
     function withdrawable(address token_) external view returns (uint256) {
@@ -433,6 +435,7 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
     /////////////////////////////////////////////////////////////*/
 
     /// @notice Returns total reserve value denominated in PeggedToken units
+    /// @dev Each token is valued at its oracle price capped at par
     function reserve() public view returns (uint256 _reserve) {
         uint256 _len = _whitelistedTokens.length();
         uint256 _priceToleranceBps = priceTolerance;
@@ -450,6 +453,8 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
                 (uint256 _price, uint256 _unitPrice) = _getPrice(
                     IAggregatorV3(tokenConfig[_token].oracle), tokenConfig[_token].stalePeriod, _priceToleranceBps
                 );
+                // Gateway never mints above par, so an above-par price would surface as phantom harvestable excess
+                if (_price > _unitPrice) _price = _unitPrice;
                 // Calculate reserve in token decimals relative to PeggedToken peg
                 uint256 _reserveInTokenDecimals = _balance.mulDiv(_price, _unitPrice);
                 // Normalize reserve to PeggedToken decimals (18) before adding to total reserve
@@ -482,6 +487,8 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
         TokenConfig storage _config = tokenConfig[token_];
         (uint256 _price, uint256 _unitPrice) =
             _getPrice(IAggregatorV3(_config.oracle), _config.stalePeriod, priceTolerance);
+        // Convert at the same par-capped price reserve() measured the excess with
+        if (_price > _unitPrice) _price = _unitPrice;
         uint256 _tokens = _excess.mulDiv(_unitPrice, _price) / (10 ** (18 - _config.decimals));
 
         return _tokens;
@@ -493,7 +500,10 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRules {
         returns (uint256 _latestPrice, uint256 _unitPrice)
     {
         (, int256 _price,, uint256 _updatedAt,) = oracle_.latestRoundData();
-        if (block.timestamp - _updatedAt >= stalePeriod_) revert StalePrice(address(oracle_));
+        // A future-dated round is treated as stale rather than underflowing into a panic
+        if (_updatedAt > block.timestamp || block.timestamp - _updatedAt >= stalePeriod_) {
+            revert StalePrice(address(oracle_));
+        }
         if (_price <= 0) revert InvalidOraclePrice();
         _latestPrice = uint256(_price);
 
