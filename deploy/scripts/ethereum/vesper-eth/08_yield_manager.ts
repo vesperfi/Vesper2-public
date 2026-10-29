@@ -1,6 +1,7 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {deployNonUpgradeable, grantRoleIfNeeded, ContractAliases, NonUpgradableContracts} from '../../../helpers'
+import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
 
 const {VesperETH, VesperETHTreasury, VesperETHYieldDistributor, VesperETHYieldManager} = ContractAliases
 
@@ -11,6 +12,14 @@ const {VesperETH, VesperETHTreasury, VesperETHYieldDistributor, VesperETHYieldMa
  * production): UMM_ROLE on the Treasury and DISTRIBUTOR_ROLE on the YieldDistributor.
  */
 const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
+  // UMM_ROLE goes on the Treasury artifact, which during a pending migration is not the one the token uses yet
+  if (await isTreasuryMigrationPending(hre, {peggedTokenAlias: VesperETH, treasuryAlias: VesperETHTreasury})) {
+    console.log(
+      'Skipping VesperETHYieldManager: a VesperETHTreasury migration is pending, run it after the Safe executes',
+    )
+    return
+  }
+
   const {deployments} = hre
   const {get, read} = deployments
 

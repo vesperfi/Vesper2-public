@@ -4,7 +4,8 @@ The tooling needs Node 22 or later (`nvm use`).
 
 Only `Gateway`, `StakingVault` and `YieldDistributor` are upgradeable. Each proxy sits behind its own OZ v5
 `ProxyAdmin`, owned by the governance Safe. The USDv and ETHv stacks share one implementation per contract
-(vesper-btc is not deployed on ethereum yet, so the tooling skips it).
+(vesper-btc is not deployed on ethereum yet, so the tooling skips it). The Treasury is not upgradeable; a change to it
+ships as a migration, see [TREASURY_MIGRATION.md](TREASURY_MIGRATION.md).
 
 1. **Check storage compatibility** against the live implementations:
 
