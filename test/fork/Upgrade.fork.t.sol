@@ -15,13 +15,11 @@ import {YieldDistributor} from "src/YieldDistributor.sol";
 import {
     VESPER_GOVERNOR,
     VESPER_USD,
-    VESPER_USD_TREASURY,
     VESPER_USD_GATEWAY,
     SVESPER_USD,
     VESPER_USD_YIELD_DISTRIBUTOR,
     VESPER_USD_YIELD_MANAGER,
     VESPER_ETH,
-    VESPER_ETH_TREASURY,
     VESPER_ETH_GATEWAY,
     SVESPER_ETH,
     VESPER_ETH_YIELD_DISTRIBUTOR,
@@ -29,6 +27,7 @@ import {
 } from "test/helpers/Address.ethereum.sol";
 
 /// @dev Forks mainnet and loads the deployed USDv and ETHv stacks. Pin the fork with ETHEREUM_FORK_BLOCK_NUMBER.
+/// Each Treasury is the one its token points at, so the flows also run on a fork that migrated it.
 abstract contract VesperForkBase is Test {
     using SafeERC20 for IERC20;
 
@@ -71,7 +70,7 @@ abstract contract VesperForkBase is Test {
         usd = Stack({
             name: "USDv",
             token: PeggedToken(VESPER_USD),
-            treasury: Treasury(VESPER_USD_TREASURY),
+            treasury: Treasury(PeggedToken(VESPER_USD).treasury()),
             gateway: Gateway(VESPER_USD_GATEWAY),
             vault: StakingVault(SVESPER_USD),
             distributor: YieldDistributor(VESPER_USD_YIELD_DISTRIBUTOR),
@@ -81,7 +80,7 @@ abstract contract VesperForkBase is Test {
         eth = Stack({
             name: "ETHv",
             token: PeggedToken(VESPER_ETH),
-            treasury: Treasury(VESPER_ETH_TREASURY),
+            treasury: Treasury(PeggedToken(VESPER_ETH).treasury()),
             gateway: Gateway(VESPER_ETH_GATEWAY),
             vault: StakingVault(SVESPER_ETH),
             distributor: YieldDistributor(VESPER_ETH_YIELD_DISTRIBUTOR),

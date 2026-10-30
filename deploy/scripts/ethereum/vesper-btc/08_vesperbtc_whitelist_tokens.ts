@@ -2,9 +2,10 @@ import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
+import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
 import Address from '../../../helpers/address'
 
-const {VesperBTCTreasury, FixedPriceFeedAdapter, DerivedPriceFeedAdapter} = ContractAliases
+const {VesperBTC, VesperBTCTreasury, FixedPriceFeedAdapter, DerivedPriceFeedAdapter} = ContractAliases
 
 const TWENTY_FOUR_HOURS = 24 * 60 * 60
 
@@ -22,6 +23,12 @@ const TWENTY_FOUR_HOURS = 24 * 60 * 60
 const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   if (['hardhat'].includes(hre.network.name)) {
     console.log('Skipping VesperBTCWhitelistTokens on local network (mainnet addresses not available)')
+    return
+  }
+
+  // The migration batch copies the live collateral config onto the new Treasury; this list is not that config
+  if (await isTreasuryMigrationPending(hre, {peggedTokenAlias: VesperBTC, treasuryAlias: VesperBTCTreasury})) {
+    console.log('Skipping VesperBTCWhitelistTokens: a VesperBTCTreasury migration is pending')
     return
   }
 

@@ -69,7 +69,7 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
   .addFlag('dryRun', 'Print planned changes without sending')
   .setAction(async ({action, role, account, on, instance, dryRun}, hre) => {
     const {ethers, deployments} = hre
-    const {read, execute, get, catchUnknownSigner} = deployments
+    const {read, rawTx, get, catchUnknownSigner} = deployments
 
     if (!['grant', 'revoke', 'renounce'].includes(action)) {
       throw new Error(`--action must be grant | revoke | renounce (got '${action}')`)
@@ -123,11 +123,14 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
       console.log(`── ${inst} (${base}) ──`)
       for (const {name, isRaw, contractKind} of roles) {
         const alias = contractKind === 'Treasury' ? `${base}Treasury` : `${base}YieldDistributor`
-        const addr = (await get(alias)).address
-        const roleId = isRaw ? name : await read(alias, name) // role-constant getter → bytes32
+        const {abi, address: artifactAddr} = await get(alias)
+        // The token's own Treasury, not the artifact: while a migration is pending the artifact is the new, empty one
+        const addr: string = contractKind === 'Treasury' ? await read(base, 'treasury') : artifactAddr
+        const target = new ethers.Contract(addr, abi, ethers.provider)
+        const roleId: string = isRaw ? name : await target[name]() // role-constant getter → bytes32
 
         for (const acct of accounts) {
-          const has = await read(alias, 'hasRole', roleId, acct)
+          const has: boolean = await target.hasRole(roleId, acct)
           if (action === 'grant' && has) {
             console.log(`  ✓ ${name} → ${acct} already held — skip`)
             continue
@@ -137,14 +140,13 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
             continue
           }
           // grant/revoke are sent by the admin; renounce must be sent by the account itself.
-          const from = action === 'renounce' ? acct : await read(alias, 'defaultAdmin')
+          const from: string = action === 'renounce' ? acct : await target.defaultAdmin()
           if (dryRun) {
             console.log(`  ⇢ WOULD ${action} ${name} → ${acct} (from ${from})`)
             continue
           }
-          const unknown = await catchUnknownSigner(() => execute(alias, {from, log: true}, method, roleId, acct), {
-            log: true,
-          })
+          const data = target.interface.encodeFunctionData(method, [roleId, acct])
+          const unknown = await catchUnknownSigner(() => rawTx({from, to: addr, data, log: true}), {log: true})
           if (unknown) {
             // Signer (Safe) not available locally → queue a decodable Safe TB entry.
             safeAddr = from

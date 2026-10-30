@@ -1,6 +1,7 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {updateParamIfNeeded, ContractAliases} from '../../../helpers'
+import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
 
 const {VesperBTC, VesperBTCTreasury, VesperBTCGateway, SVesperBTC, VesperBTCYieldDistributor} = ContractAliases
 
@@ -18,12 +19,19 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {address: gatewayAddress} = await get(VesperBTCGateway)
   const {address: yieldDistributorAddress} = await get(VesperBTCYieldDistributor)
 
-  await updateParamIfNeeded(hre, {
-    contractAlias: VesperBTC,
-    readMethod: 'treasury',
-    writeMethod: 'updateTreasury',
-    writeArgs: [treasuryAddress],
-  })
+  // A pending migration owns this call: on its own it would point the token at a Treasury with no collateral yet
+  if (await isTreasuryMigrationPending(hre, {peggedTokenAlias: VesperBTC, treasuryAlias: VesperBTCTreasury})) {
+    console.log(
+      `VesperBTCTreasury migration to ${treasuryAddress} is pending: leaving updateTreasury to MigrateVesperBTCTreasury`,
+    )
+  } else {
+    await updateParamIfNeeded(hre, {
+      contractAlias: VesperBTC,
+      readMethod: 'treasury',
+      writeMethod: 'updateTreasury',
+      writeArgs: [treasuryAddress],
+    })
+  }
 
   await updateParamIfNeeded(hre, {
     contractAlias: VesperBTC,

@@ -2,8 +2,9 @@ import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
+import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
 
-const {VesperUSDTreasury, UsdcPriceFeedAdapter} = ContractAliases
+const {VesperUSD, VesperUSDTreasury, UsdcPriceFeedAdapter} = ContractAliases
 
 // 24 hours in seconds
 const TWENTY_FOUR_HOURS = 24 * 60 * 60
@@ -36,6 +37,12 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   // Skip on non-mainnet networks (tokens don't exist on local hardhat)
   if (['hardhat'].includes(hre.network.name)) {
     console.log('Skipping WhitelistTokens on local network (mainnet addresses not available)')
+    return
+  }
+
+  // The migration batch copies the live collateral config onto the new Treasury; this list is not that config
+  if (await isTreasuryMigrationPending(hre, {peggedTokenAlias: VesperUSD, treasuryAlias: VesperUSDTreasury})) {
+    console.log('Skipping WhitelistTokens: a VesperUSDTreasury migration is pending')
     return
   }
 
