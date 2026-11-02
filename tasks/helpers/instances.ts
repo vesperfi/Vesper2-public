@@ -50,10 +50,15 @@ export const deployedInstances = async (hre: HardhatRuntimeEnvironment): Promise
   return deployed
 }
 
-/** Proxy aliases of the deployed instances' upgradeable contracts */
-export const deployedProxyAliases = async (hre: HardhatRuntimeEnvironment): Promise<string[]> =>
-  Object.values(await deployedInstances(hre)).flatMap(({Gateway, StakingVault, YieldDistributor}) => [
-    Gateway,
-    StakingVault,
-    YieldDistributor,
-  ])
+/**
+ * Proxy aliases of the deployed instances' upgradeable contracts. A Treasury counts once it sits behind a proxy: a
+ * live one deployed before the Treasury became upgradeable is a plain contract until its migration.
+ */
+export const deployedProxyAliases = async (hre: HardhatRuntimeEnvironment): Promise<string[]> => {
+  const aliases: string[] = []
+  for (const {Treasury, Gateway, StakingVault, YieldDistributor} of Object.values(await deployedInstances(hre))) {
+    if (await hre.deployments.getOrNull(`${Treasury}_Proxy`)) aliases.push(Treasury)
+    aliases.push(Gateway, StakingVault, YieldDistributor)
+  }
+  return aliases
+}

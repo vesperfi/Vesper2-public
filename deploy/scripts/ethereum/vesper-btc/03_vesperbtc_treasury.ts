@@ -1,26 +1,41 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployNonUpgradeable, ContractAliases, NonUpgradableContracts} from '../../../helpers'
+import {deployUpgradable, ContractAliases, UpgradableContracts} from '../../../helpers'
 import Address from '../../../helpers/address'
 
 const {VesperBTC, VesperBTCTreasury} = ContractAliases
 
 /**
- * Deploy Treasury for VesperBTC
+ * Deploy Treasury for VesperBTC (UPGRADEABLE)
  *
- * Constructor args:
+ * Initialize args:
  * - peggedToken_: VesperBTC token address
  * - admin_:       GOVERNOR (multisig) or deployer on local networks
+ *
+ * An existing Treasury that is not behind a proxy is kept: 10_vesperbtc_migrate_treasury.ts replaces it, moving the
+ * collateral in the same Safe batch as updateTreasury.
  */
 const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {deployments, getNamedAccounts} = hre
-  const {get} = deployments
+  const {get, getOrNull} = deployments
   const {deployer} = await getNamedAccounts()
+
+  const existing = await getOrNull(VesperBTCTreasury)
+  if (existing && !(await getOrNull(`${VesperBTCTreasury}_Proxy`))) {
+    console.log(
+      `Keeping ${VesperBTCTreasury} at ${existing.address}: not behind a proxy, replace it through a migration`,
+    )
+    return
+  }
 
   const {address: VesperBTCAddress} = await get(VesperBTC)
   const admin = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
 
-  await deployNonUpgradeable(hre, NonUpgradableContracts.VesperBTCTreasury, [VesperBTCAddress, admin])
+  await deployUpgradable({
+    hre,
+    contractConfig: UpgradableContracts.VesperBTCTreasury,
+    initializeArgs: [VesperBTCAddress, admin],
+  })
 }
 
 func.tags = [VesperBTCTreasury]
