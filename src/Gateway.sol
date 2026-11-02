@@ -38,8 +38,11 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         IPeggedToken peggedToken;
         uint8 peggedTokenDecimals;
         uint256 mintLimit;
-        uint256 deprecatedAmoMintLimit;
-        uint256 deprecatedAmoSupply;
+        // Deprecated with the AMO removal: never read or written, kept because ERC-7201 layout is positional.
+        // Keep the original names: OpenZeppelin upgrades-core reports a renamed member as unsafe, and
+        // `@custom:oz-renamed-from` is not supported on namespaced struct members.
+        uint256 amoMintLimit;
+        uint256 amoSupply;
         bool withdrawalDelayEnabled;
         uint256 withdrawalDelay;
         EnumerableSet.AddressSet instantRedeemWhitelist;
