@@ -2,10 +2,12 @@
 
 The tooling needs Node 22 or later (`nvm use`).
 
-The Treasury is not upgradeable: a change to its code ships as a new Treasury that takes over the collateral.
-`vesper-usd/09_migrate_treasury.ts`, `vesper-eth/09_migrate_treasury.ts` and `vesper-btc/10_vesperbtc_migrate_treasury.ts`
-do this, and only when asked to with `MIGRATE_TREASURY=true`, so a routine deploy never starts a migration. The
-helper is `deploy/helpers/treasury-migration.ts`.
+The live Treasuries are not behind a proxy, so moving to the upgradeable Treasury means deploying one and handing
+the collateral over. `vesper-usd/09_migrate_treasury.ts`, `vesper-eth/09_migrate_treasury.ts` and
+`vesper-btc/10_vesperbtc_migrate_treasury.ts` do this, and only when asked to with `MIGRATE_TREASURY=true`, so a
+routine deploy never starts a migration. The helper is `deploy/helpers/treasury-migration.ts`. Once a Treasury is
+behind a proxy, the script has nothing to migrate: code changes ship as upgrades, like the Gateway's
+([UPGRADES.md](UPGRADES.md)).
 
 1. **Dry run on a fork.** Fork with anvil (`--gas-limit 16777216 --base-fee 0 --chain-id 1`: mainnet caps a tx at
    2^24 gas, and the fork's base fee outruns the deploy's fee estimate), copy `deployments/ethereum` to
@@ -28,8 +30,9 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    Before deploying anything, the script checks that the Safe is the live Treasury's admin, the token's owner and
    the owner or a maintainer of every gated yield vault, that no admin transfer or delay change is pending on the
    live Treasury, and that this run has not already staged a call to the live Treasury (it would run before the copy
-   and not be in it). The deployer then deploys the compiled Treasury with the live Treasury's admin and renounces
-   the KEEPER and MAINTAINER roles its constructor gave it; the live Treasury's record is kept as `<alias>_Previous`.
+   and not be in it). The deployer then deploys a Treasury proxy initialized with the live Treasury's admin, whose
+   ProxyAdmin that admin owns; `initialize` grants no other role, so nothing can change the new Treasury before the
+   batch. The live Treasury's record is kept as `<alias>_Previous`.
 
    Everything else is a Safe call, read from the live Treasury and printed as a numbered list:
    - whitelist the new Treasury on each yield vault
@@ -66,6 +69,9 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    the live Treasury, and do not migrate during an incident: the batch would undo a change it does not know about.
    A keeper action after the check is caught by step 4, which is why it follows the execution right away.
 
+   A Treasury code change made while the batch is pending ships as an ordinary upgrade of the new proxy, before or
+   after the migration executes.
+
 4. **Right after the Safe executes**, re-run the deploy without the flag. The migration script finds the block
    `migrate` executed in and compares both Treasuries at that block: collateral list and order, configs, flags,
    tolerance, swapper, admin, admin delay and every role's holders. It checks that the old Treasury held no
@@ -73,7 +79,7 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    each vault whitelisted the new Treasury, then that the vaults no longer whitelist the old one. It fails listing
    every difference. On success it deletes `<alias>_Previous`. Then:
    - commit the artifacts (git keeps the deleted `_Previous` record)
-   - update the Treasury addresses in `test/helpers/Address.ethereum.sol`
+   - update the Treasury addresses (now proxies) in `test/helpers/Address.ethereum.sol`
    - repoint keeper bots and monitoring at the new Treasury
    - cut a release (major bump)
 
@@ -83,9 +89,9 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    block never changes. Once every reported difference is explained or applied again, delete
    `<alias>_Previous.json` by hand and commit.
 
-5. **To abandon a pending migration** (never executed, e.g. the Treasury code changed and the script now refuses to
-   rebuild), copy `<alias>_Previous.json` back over `<alias>.json`, remove its `linkedData` field, and delete
-   `<alias>_Previous.json`. Then reject the Safe proposal. The abandoned Treasury holds nothing and no roles but the
+5. **To abandon a pending migration** (never executed), copy `<alias>_Previous.json` back over `<alias>.json`,
+   remove its `linkedData` field, and delete `<alias>_Previous.json`, `<alias>_Proxy.json` and
+   `<alias>_ProxyAdmin.json`. Then reject the Safe proposal. The abandoned Treasury holds nothing and no roles but the
    Safe's admin, so it can stay.
 
 The YieldManager is not redeployed: it reads the Treasury from the token on every call, and its `UMM_ROLE` is copied
