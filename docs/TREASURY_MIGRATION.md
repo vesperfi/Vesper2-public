@@ -40,8 +40,8 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    - grant every live role holder (found from `RoleGranted` events, kept only if `hasRole`)
    - copy the price tolerance, swapper and pause flags, granting the Safe a role for the batch only when it needs one
      it does not hold
-   - copy each token's peg band from the live Gateway (`updatePegBand`, after the price tolerance). A live band not
-     below the tolerance, which the Gateway ignores, fails the build: lower it on the Gateway first
+   - copy each token's peg band from the live Gateway (`updatePegBand`, after the price tolerance). A live band other
+     than 0 that is not below the tolerance, which the Gateway ignores, fails the build: lower it on the Gateway first
    - revoke anything the live Treasury does not have
    - `updateTreasury`, then `migrate`
    - remove the old Treasury from each yield vault's whitelist (shares move by plain transfer, so `migrate` does not
