@@ -148,6 +148,32 @@ contract YieldManagerTest is Test {
         assertBackingInvariant();
     }
 
+    function test_harvestAndDistribute_yieldTakesRoom() public {
+        // Harvest leaves net deposits alone and the re-deposit adds what it paid
+        treasury.updateDepositCap(token, INITIAL_DEPOSIT + 1_000e6);
+        createExcess(1_000e6);
+
+        vm.prank(keeper);
+        yieldManager.harvestAndDistribute(token, 0);
+        assertEq(treasury.netDeposited(token), INITIAL_DEPOSIT + 1_000e6);
+        assertEq(treasury.maxDeposit(token), 0);
+        assertBackingInvariant();
+    }
+
+    function test_harvestAndDistribute_revertAtDepositCap() public {
+        // The yield stays in the Treasury until the cap is raised
+        treasury.updateDepositCap(token, INITIAL_DEPOSIT);
+        createExcess(1_000e6);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Treasury.ExceededDepositCap.selector, token, INITIAL_DEPOSIT + 1_000e6, INITIAL_DEPOSIT
+            )
+        );
+        vm.prank(keeper);
+        yieldManager.harvestAndDistribute(token, 0);
+    }
+
     function test_harvestAndDistribute_withMintFee() public {
         gateway.updateMintFee(token, 50); // 0.5%
         createExcess(1_000e6);

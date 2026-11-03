@@ -69,8 +69,10 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    the live Treasury, and do not migrate during an incident: the batch would undo a change it does not know about.
    A keeper action after the check is caught by step 4, which is why it follows the execution right away.
 
-   A Treasury code change made while the batch is pending ships as an ordinary upgrade of the new proxy, before or
-   after the migration executes.
+   A Treasury code change made while the batch is pending ships as an ordinary upgrade of the new proxy. Ship it
+   before the batch executes: the proxy holds no collateral yet, and the batch's `addToWhitelist` runs the new code.
+   After the migration, a new `TokenConfig` field reads 0 for every token already whitelisted (a `depositCap` of 0
+   blocks every deposit), so an upgrade that adds one must queue its setter calls in the same Safe batch.
 
 4. **Right after the Safe executes**, re-run the deploy without the flag. The migration script finds the block
    `migrate` executed in and compares both Treasuries at that block: collateral list and order, configs, flags,
@@ -81,6 +83,8 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    - commit the artifacts (git keeps the deleted `_Previous` record)
    - update the Treasury addresses (now proxies) in `test/helpers/Address.ethereum.sol`
    - repoint keeper bots and monitoring at the new Treasury
+   - set the deposit caps in a Safe batch of `Treasury.updateDepositCap(token, cap)` per token: the migration copies
+     live state, so every token starts uncapped with net deposits at 0, and the migrated collateral is not counted
    - cut a release (major bump)
 
    If it reports a difference, the batch undid a change made on the old Treasury, typically a keeper pause right
