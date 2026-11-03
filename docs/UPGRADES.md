@@ -38,10 +38,13 @@ Treasury became upgradeable and are plain contracts: moving each onto a proxy is
    ETHEREUM_FORK_NODE_URL=<rpc> forge test --match-path test/fork/Upgrade.fork.t.sol
    ```
 
-   `UpgradeStateForkTest` compares every stored value (config, whitelists, roles, balances, cooldown requests)
-   before and after an in-test upgrade in the same block, for all proxies and for the YieldDistributors alone.
-   `LiveForkTest`, `UpgradedForkTest` and `UpgradedDistributorsForkTest` run the user, keeper and integrator flows on
-   both stacks with nothing, everything, or only the YieldDistributors upgraded.
+   A Treasury not migrated yet is migrated in-test first, as the migration batch would, since the Gateway prices
+   through the Treasury's peg band. `UpgradeStateForkTest` compares every stored value (config, whitelists, roles,
+   balances, cooldown requests) before and after an in-test upgrade in the same block, for all proxies and for the
+   YieldDistributors alone, and `MigrationPriceForkTest` requires every deposit, mint, redeem and withdraw quote to
+   survive the migration and the Gateway upgrade unchanged. `LiveForkTest`, `MigratedForkTest`, `UpgradedForkTest`
+   and `UpgradedDistributorsForkTest` run the user, keeper and integrator flows on both stacks as deployed, after the
+   migration alone, after the upgrade, and with only the YieldDistributors upgraded.
 
 3. **Deploy** with the same tags, e.g.
    `npx hardhat deploy --network ethereum --tags UpgradeYieldDistributor,MultisigTxs`. The storage check runs before
