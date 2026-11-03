@@ -434,6 +434,8 @@ const buildMirrorBatch = async (
           'Lower it on the Gateway first.',
       )
     }
+    // Lowering a band is the maintainer's, raising it the admin's
+    if (t.pegBand.lt(current)) needs.add(maintainerRole)
     setting('updatePegBand', [t.token, t.pegBand], `${target}.updatePegBand(${symbol}, ${t.pegBand.toString()})`)
   }
   for (const t of oldState.tokens) {
