@@ -1,6 +1,7 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../../helpers'
+import {isTreasuryMigrated} from '../../../helpers/treasury-migration'
 import {VesperBTCGatewayConfig} from '../../../config'
 
 const {VesperBTC, VesperBTCGateway} = ContractAliases
@@ -18,6 +19,14 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   const {get} = deployments
 
   const {address: VesperBTCAddress} = await get(VesperBTC)
+
+  // The Gateway prices through the Treasury's peg band, which a Treasury from before the migration does not have
+  if (!(await isTreasuryMigrated(hre, VesperBTC))) {
+    console.log(
+      `${VesperBTCGateway}: the live Treasury predates the migration, leaving the Gateway upgrade until it has run`,
+    )
+    return
+  }
 
   await deployUpgradable({
     hre,

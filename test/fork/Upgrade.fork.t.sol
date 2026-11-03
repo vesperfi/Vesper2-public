@@ -249,7 +249,6 @@ contract UpgradeStateForkTest is VesperForkBase {
         uint256 _unit = 10 ** IERC20Metadata(collateral_).decimals();
         _add(p_, gateway_, abi.encodeCall(Gateway.mintFee, (collateral_)), string.concat("gateway.mintFee.", _l));
         _add(p_, gateway_, abi.encodeCall(Gateway.redeemFee, (collateral_)), string.concat("gateway.redeemFee.", _l));
-        _add(p_, gateway_, abi.encodeCall(Gateway.pegBand, (collateral_)), string.concat("gateway.pegBand.", _l));
         _add(
             p_, gateway_, abi.encodeCall(Gateway.maxWithdraw, (collateral_)), string.concat("gateway.maxWithdraw.", _l)
         );

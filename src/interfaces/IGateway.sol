@@ -12,9 +12,6 @@ interface IGateway {
     /// @notice Deprecated. Always 0: unbacked issuance was removed, so all supply is backed.
     function amoSupply() external pure returns (uint256);
 
-    /// @notice Returns the peg band in BPS the Gateway applies to `token_`
-    function effectivePegBand(address token_) external view returns (uint256);
-
     /// @notice Cancels redeem request and returns locked peggedToken to user
     function cancelRedeemRequest() external;
 
