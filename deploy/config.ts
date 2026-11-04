@@ -25,6 +25,9 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
     CHAINLINK_BTC_USD_FEED: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c',
     CHAINLINK_CBBTC_USD_FEED: '0x2665701293fCbEB223D11A08D826563EDcCE423A',
 
+    // RedStone Sanctions Oracle (Chainalysis-compatible)
+    REDSTONE_SANCTIONS_ORACLE: '0x574Ad490fE8087B580DB227a8Ca7EfB7C19Dc8C4',
+
     // Tokens
     WBTC: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
     CBBTC: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf',
@@ -46,6 +49,9 @@ export const NetworkAddresses: {[chainId: number]: NetworkAddresses} = {
     // Chainlink feeds
     CHAINLINK_BTC_USD_FEED: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c',
     CHAINLINK_CBBTC_USD_FEED: '0x0000000000000000000000000000000000000000',
+
+    // RedStone Sanctions Oracle
+    REDSTONE_SANCTIONS_ORACLE: '0x574Ad490fE8087B580DB227a8Ca7EfB7C19Dc8C4',
 
     // Tokens
     WBTC: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
@@ -216,6 +222,7 @@ export const ContractAliases = {
   ChainlinkFeedAdapter: 'ChainlinkFeedAdapter',
   DerivedPriceFeedAdapter: 'DerivedPriceFeedAdapter',
   UsdcPriceFeedAdapter: 'UsdcPriceFeedAdapter', // FixedPriceFeedAdapter
+  VesperUSDSanctionsList: 'VesperUSDSanctionsList',
 
   // VesperBTC ecosystem
   VesperBTC: 'VesperBTC',
@@ -225,6 +232,7 @@ export const ContractAliases = {
   VesperBTCYieldDistributor: 'VesperBTCYieldDistributor',
   VesperBTCYieldManager: 'VesperBTCYieldManager',
   FixedPriceFeedAdapter: 'FixedPriceFeedAdapter',
+  VesperBTCSanctionsList: 'VesperBTCSanctionsList',
 
   // VesperETH (ETHv) ecosystem
   VesperETH: 'VesperETH',
@@ -234,6 +242,7 @@ export const ContractAliases = {
   VesperETHYieldDistributor: 'VesperETHYieldDistributor',
   VesperETHYieldManager: 'VesperETHYieldManager',
   WethPriceFeedAdapter: 'WethPriceFeedAdapter', // FixedPriceFeedAdapter
+  VesperETHSanctionsList: 'VesperETHSanctionsList',
 } as const
 
 // =============================================================================
@@ -309,15 +318,18 @@ export const NonUpgradableContracts: {[key: string]: ContractConfig} = {
   VesperUSD: {alias: ContractAliases.VesperUSD, contract: 'PeggedToken'},
   VesperUSDYieldManager: {alias: ContractAliases.VesperUSDYieldManager, contract: 'YieldManager'},
   UsdcPriceFeedAdapter: {alias: ContractAliases.UsdcPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
+  VesperUSDSanctionsList: {alias: ContractAliases.VesperUSDSanctionsList, contract: 'SanctionsList'},
 
   // VesperBTC ecosystem
   VesperBTC: {alias: ContractAliases.VesperBTC, contract: 'PeggedToken'},
   VesperBTCYieldManager: {alias: ContractAliases.VesperBTCYieldManager, contract: 'YieldManager'},
   FixedPriceFeedAdapter: {alias: ContractAliases.FixedPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
   DerivedPriceFeedAdapter: {alias: ContractAliases.DerivedPriceFeedAdapter, contract: 'DerivedPriceFeedAdapter'},
+  VesperBTCSanctionsList: {alias: ContractAliases.VesperBTCSanctionsList, contract: 'SanctionsList'},
 
   // VesperETH (ETHv) ecosystem
   VesperETH: {alias: ContractAliases.VesperETH, contract: 'PeggedToken'},
   VesperETHYieldManager: {alias: ContractAliases.VesperETHYieldManager, contract: 'YieldManager'},
   WethPriceFeedAdapter: {alias: ContractAliases.WethPriceFeedAdapter, contract: 'FixedPriceFeedAdapter'},
+  VesperETHSanctionsList: {alias: ContractAliases.VesperETHSanctionsList, contract: 'SanctionsList'},
 }

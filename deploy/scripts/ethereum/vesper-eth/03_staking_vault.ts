@@ -1,6 +1,7 @@
 import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../../helpers'
+import {isTreasuryMigrated} from '../../../helpers/treasury-migration'
 import {SVesperETHConfig} from '../../../config'
 import Address from '../../../helpers/address'
 
@@ -39,6 +40,12 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
 
   // Use deployer as owner on local networks, GOVERNOR on production
   const owner = ['hardhat', 'localhost'].includes(hre.network.name) ? deployer : Address.GOVERNOR || deployer
+
+  // The StakingVault checks sanctions through the Treasury, which a Treasury from before the migration cannot do
+  if (!(await isTreasuryMigrated(hre, VesperETH))) {
+    console.log(`${SVesperETH}: the live Treasury predates the migration, leaving the upgrade until it has run`)
+    return
+  }
 
   await deployUpgradable({
     hre,
