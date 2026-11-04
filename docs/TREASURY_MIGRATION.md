@@ -40,6 +40,8 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    - grant every live role holder (found from `RoleGranted` events, kept only if `hasRole`)
    - copy the price tolerance, swapper and pause flags, granting the Safe a role for the batch only when it needs one
      it does not hold
+   - copy each token's peg band from the live Gateway (`updatePegBand`, after the price tolerance). A live band not
+     below the tolerance, which the Gateway ignores, fails the build: lower it on the Gateway first
    - revoke anything the live Treasury does not have
    - `updateTreasury`, then `migrate`
    - remove the old Treasury from each yield vault's whitelist (shares move by plain transfer, so `migrate` does not
@@ -76,7 +78,8 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
 
 4. **Right after the Safe executes**, re-run the deploy without the flag. The migration script finds the block
    `migrate` executed in and compares both Treasuries at that block: collateral list and order, configs, flags,
-   tolerance, swapper, admin, admin delay and every role's holders. It checks that the old Treasury held no
+   tolerance, swapper, admin, admin delay, every role's holders, and each peg band against the Gateway's. It checks
+   that the old Treasury held no
    collateral or vault shares right after `migrate` (transfers sent to it later in the block do not count) and that
    each vault whitelisted the new Treasury, then that the vaults no longer whitelist the old one. It fails listing
    every difference. On success it deletes `<alias>_Previous`. Then:
@@ -86,6 +89,9 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    - set the deposit caps in a Safe batch of `Treasury.updateDepositCap(token, cap)` per token: the migration copies
      live state, so every token starts uncapped with net deposits at 0, and the migrated collateral is not counted
    - cut a release (major bump)
+   - upgrade the Gateways: the new Gateway prices through the Treasury's peg band, so the Gateway deploy scripts skip
+     its upgrade until the Treasury is migrated. Until then the old Gateway prices with its own band, the same values
+     the batch copied, so a band change in between must be made on both
 
    If it reports a difference, the batch undid a change made on the old Treasury, typically a keeper pause right
    before execution: apply the change again on the new Treasury, whose role holders are the old one's. A change made

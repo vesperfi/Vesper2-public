@@ -44,10 +44,8 @@ contract GatewayUpgradeForkTest is Test {
         uint256 withdrawalDelay;
         address[] instantRedeemWhitelist;
         address[] tokens;
-        uint256[] pegBands;
         uint256[] mintFees;
         uint256[] redeemFees;
-        uint256[] previewDeposits;
     }
 
     function setUp() public {
@@ -133,31 +131,10 @@ contract GatewayUpgradeForkTest is Test {
         Treasury(address(treasury)).harvest(token, USD_YIELD_MANAGER);
     }
 
-    /// @dev A deposit must still mint against the live reserve after the upgrade
-    function test_upgrade_depositStillWorks() public {
-        Gateway gateway = Gateway(USD_GATEWAY);
-        address[] memory tokens = ITreasury(gateway.treasury()).whitelistedTokens();
-        address token = tokens[0];
-
-        _upgrade(USD_GATEWAY, USD_PROXY_ADMIN);
-
-        uint256 amountIn = 1000 * 10 ** IERC20Decimals(token).decimals();
-        address user = makeAddr("user");
-        deal(token, user, amountIn);
-
-        vm.startPrank(user);
-        IERC20(token).approve(USD_GATEWAY, amountIn);
-        uint256 expected = gateway.previewDeposit(token, amountIn);
-        uint256 minted = gateway.deposit(token, amountIn, expected, user);
-        vm.stopPrank();
-
-        assertEq(minted, expected, "deposit should mint the previewed amount");
-        assertEq(IERC20(gateway.PEGGED_TOKEN()).balanceOf(user), minted, "user should hold the minted supply");
-    }
-
     function _assertUpgradePreservesState(address gateway_, address proxyAdmin_) private {
-        // Live fees, peg bands and whitelists are all still zero/empty, which would make a layout
-        // comparison pass no matter where the mapping and set fields moved to. Seed them first.
+        // Live fees and whitelists are all still zero/empty, which would make a layout comparison pass no matter
+        // where the mapping and set fields moved to. Seed them first. Pricing after the upgrade needs the migrated
+        // Treasury, so it is covered by test/fork/Upgrade.fork.t.sol, not here.
         _seedState(gateway_);
 
         GatewayState memory before = _snapshot(gateway_);
@@ -190,22 +167,20 @@ contract GatewayUpgradeForkTest is Test {
         assertTrue(before.withdrawalDelayEnabled, "seed: withdrawal delay flag");
         assertGt(before.tokens.length, 0, "seed: at least one collateral");
         for (uint256 i; i < before.tokens.length; ++i) {
-            assertEq(before.pegBands[i], 33, "seed: pegBand");
             assertEq(before.mintFees[i], 11, "seed: mintFee");
             assertEq(before.redeemFees[i], 22, "seed: redeemFee");
-            assertEq(afterUpgrade.pegBands[i], before.pegBands[i], "pegBand");
             assertEq(afterUpgrade.mintFees[i], before.mintFees[i], "mintFee");
             assertEq(afterUpgrade.redeemFees[i], before.redeemFees[i], "redeemFee");
-            assertEq(afterUpgrade.previewDeposits[i], before.previewDeposits[i], "previewDeposit");
         }
 
         // amoSupply was 0 on both instances, so the mint headroom must not move either
         assertEq(afterUpgrade.maxMint, before.maxMint, "maxMint");
     }
 
-    /// @dev Write to every field that sits after the removed AMO slots: the packed bool, the
-    ///      EnumerableSet and the four per-token mappings all derive their slot from the field
-    ///      offset, so a shift would show up as lost state rather than as a moved raw slot.
+    /// @dev Write to every settable field that sits after the removed AMO slots: the packed bool, the
+    ///      EnumerableSet and the fee mappings all derive their slot from the field offset, so a shift
+    ///      would show up as lost state rather than as a moved raw slot. The peg band mapping between
+    ///      them has no setter any more; the raw slot comparison still covers its position.
     function _seedState(address gateway_) private {
         Gateway gateway = Gateway(gateway_);
         Treasury treasury = Treasury(gateway.treasury());
@@ -221,12 +196,6 @@ contract GatewayUpgradeForkTest is Test {
         for (uint256 i; i < tokens.length; ++i) {
             gateway.updateMintFee(tokens[i], 11);
             gateway.updateRedeemFee(tokens[i], 22);
-        }
-        vm.stopPrank();
-
-        vm.startPrank(treasury.defaultAdmin());
-        for (uint256 i; i < tokens.length; ++i) {
-            gateway.updatePegBand(tokens[i], 33);
         }
         vm.stopPrank();
     }
@@ -247,16 +216,12 @@ contract GatewayUpgradeForkTest is Test {
 
         state.tokens = ITreasury(state.treasury).whitelistedTokens();
         uint256 len = state.tokens.length;
-        state.pegBands = new uint256[](len);
         state.mintFees = new uint256[](len);
         state.redeemFees = new uint256[](len);
-        state.previewDeposits = new uint256[](len);
         for (uint256 i; i < len; ++i) {
             address token = state.tokens[i];
-            state.pegBands[i] = gateway.pegBand(token);
             state.mintFees[i] = gateway.mintFee(token);
             state.redeemFees[i] = gateway.redeemFee(token);
-            state.previewDeposits[i] = gateway.previewDeposit(token, 10 ** IERC20Decimals(token).decimals());
         }
     }
 
@@ -267,8 +232,4 @@ contract GatewayUpgradeForkTest is Test {
         vm.prank(owner);
         ProxyAdmin(proxyAdmin_).upgradeAndCall(ITransparentUpgradeableProxy(gateway_), address(newImplementation), "");
     }
-}
-
-interface IERC20Decimals {
-    function decimals() external view returns (uint8);
 }
