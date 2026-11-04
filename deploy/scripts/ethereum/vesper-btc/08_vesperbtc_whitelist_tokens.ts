@@ -3,6 +3,7 @@ import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
+import {readAs} from '../../../helpers/typed'
 import Address from '../../../helpers/address'
 
 const {VesperBTC, VesperBTCTreasury, FixedPriceFeedAdapter, DerivedPriceFeedAdapter} = ContractAliases
@@ -33,10 +34,10 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   }
 
   const {deployments} = hre
-  const {read, execute, get} = deployments
+  const {execute, get} = deployments
 
   // The Treasury's default admin: the deployer before the handoff, the Safe after it (calls from the Safe are staged)
-  const admin: string = await read(VesperBTCTreasury, 'defaultAdmin')
+  const admin = await readAs<string>(hre, VesperBTCTreasury, 'defaultAdmin')
 
   const {address: wbtcOracleAddress} = await get(FixedPriceFeedAdapter)
   const {address: cbBtcOracleAddress} = await get(DerivedPriceFeedAdapter)
@@ -66,7 +67,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
       continue
     }
 
-    const isWhitelisted = await read(VesperBTCTreasury, 'isWhitelistedToken', token)
+    const isWhitelisted = await readAs<boolean>(hre, VesperBTCTreasury, 'isWhitelistedToken', token)
 
     if (!isWhitelisted) {
       console.log(`Adding ${name} to VesperBTCTreasury whitelist...`)

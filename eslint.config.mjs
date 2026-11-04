@@ -33,15 +33,6 @@ export default tseslint.config(
       parserOptions: {projectService: true, tsconfigRootDir: import.meta.dirname},
     },
     rules: {
-      // hardhat-deploy's `read`/`get`/`execute` are typed as `any`, so the no-unsafe-* family
-      // fires on correct code throughout the deploy layer. Warn rather than error: still visible,
-      // never a reason to ignore the promise rules above.
-      '@typescript-eslint/no-unsafe-argument': 'warn',
-      '@typescript-eslint/no-unsafe-assignment': 'warn',
-      '@typescript-eslint/no-unsafe-call': 'warn',
-      '@typescript-eslint/no-unsafe-member-access': 'warn',
-      '@typescript-eslint/no-unsafe-return': 'warn',
-      '@typescript-eslint/no-explicit-any': 'warn',
       // `const {read, execute} = deployments` is the idiom in every deploy script here, and this
       // rule flags all of it. hardhat-deploy's helpers do not depend on `this`, so the unbound
       // reference it warns about cannot occur.

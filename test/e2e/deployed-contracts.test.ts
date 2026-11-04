@@ -1,10 +1,12 @@
 import {expect} from 'chai'
 import {ethers, network} from 'hardhat'
 import {SignerWithAddress} from '@nomiclabs/hardhat-ethers/signers'
-import {Contract} from 'ethers'
 import {parseUnits, formatUnits} from 'ethers/lib/utils'
 import * as fs from 'fs'
 import * as path from 'path'
+import type {Gateway, IERC20, PeggedToken, StakingVault, Treasury, YieldDistributor} from '../../typechain'
+import type {WithdrawRequestedEvent} from '../../typechain/src/StakingVault'
+import type {ReleaseManifest} from '../../tasks/helpers/release'
 
 /**
  * E2E Tests for Deployed Contracts
@@ -26,30 +28,6 @@ import * as path from 'path'
 const RELEASE_FILE = process.env.RELEASE_FILE || 'vesper-usd/ethereum-latest.json'
 const releasePath = path.join(__dirname, '../../releases', RELEASE_FILE)
 
-interface ReleaseConfig {
-  version: string
-  network: string
-  chainId: number
-  contracts: {
-    PeggedToken: {address: string; name: string; symbol: string}
-    Treasury: {address: string}
-    Gateway: {address: string; implementation: string; proxyAdmin: string}
-    StakingVault: {address: string; implementation: string; proxyAdmin: string}
-    YieldDistributor: {address: string; implementation: string; proxyAdmin: string}
-  }
-  whitelistedTokens: {
-    [key: string]: {
-      token: string
-      vault: string
-      oracle: string
-      stalePeriod: number
-    }
-  }
-  governance: {
-    owner: string
-  }
-}
-
 // Token addresses (mainnet)
 const USDC_ADDRESS = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
 const USDC_WHALE = '0x37305B1cD40574E4C5Ce33f8e8306Be057fD7341' // Binance
@@ -69,7 +47,7 @@ const resetBaseFee = async () => {
 /**
  * Helper to impersonate an account, fund it with ETH, and return its signer.
  */
-const impersonate = async (address: string, funder: SignerWithAddress): Promise<any> => {
+const impersonate = async (address: string, funder: SignerWithAddress): Promise<SignerWithAddress> => {
   await network.provider.request({method: 'hardhat_impersonateAccount', params: [address]})
   await funder.sendTransaction({to: address, value: parseUnits('1', 18)})
   return ethers.getSigner(address)
@@ -83,14 +61,14 @@ const stopImpersonating = async (address: string) => {
  * Helper to set up fork, grant roles, and extend stale periods.
  */
 const setupForkAndRoles = async (
-  release: ReleaseConfig,
-  treasury: Contract,
-  gateway: Contract,
-  yieldDistributor: Contract,
+  release: ReleaseManifest,
+  treasury: Treasury,
+  gateway: Gateway,
+  yieldDistributor: YieldDistributor,
   deployer: SignerWithAddress,
   keeper: SignerWithAddress,
-  usdc: Contract,
-  usdt: Contract,
+  usdc: IERC20,
+  usdt: IERC20,
   user1: SignerWithAddress,
   user2: SignerWithAddress,
 ) => {
@@ -119,8 +97,7 @@ const setupForkAndRoles = async (
   // Extend stale periods to max (72 hours)
   const MAX_STALE_PERIOD = 72 * 60 * 60
   for (const [, config] of Object.entries(release.whitelistedTokens)) {
-    const tokenConfig = config as any
-    await treasury.connect(ownerSigner).updateOracle(tokenConfig.token, tokenConfig.oracle, MAX_STALE_PERIOD)
+    await treasury.connect(ownerSigner).updateOracle(config.token, config.oracle, MAX_STALE_PERIOD)
   }
 
   await stopImpersonating(owner)
@@ -147,19 +124,19 @@ describe('E2E: Deployed Contracts', function () {
     await resetBaseFee()
   })
 
-  let release: ReleaseConfig
+  let release: ReleaseManifest
   let deployer: SignerWithAddress
   let user1: SignerWithAddress
   let user2: SignerWithAddress
   let keeper: SignerWithAddress
 
-  let peggedToken: Contract
-  let treasury: Contract
-  let gateway: Contract
-  let stakingVault: Contract
-  let yieldDistributor: Contract
-  let usdc: Contract
-  let usdt: Contract
+  let peggedToken: PeggedToken
+  let treasury: Treasury
+  let gateway: Gateway
+  let stakingVault: StakingVault
+  let yieldDistributor: YieldDistributor
+  let usdc: IERC20
+  let usdt: IERC20
 
   before(async function () {
     this.timeout(300000)
@@ -175,7 +152,7 @@ describe('E2E: Deployed Contracts', function () {
       this.skip()
     }
 
-    release = JSON.parse(fs.readFileSync(releasePath, 'utf8'))
+    release = JSON.parse(fs.readFileSync(releasePath, 'utf8')) as ReleaseManifest
     console.log(`\nLoaded release: ${release.version} on ${release.network}`)
     ;[deployer, user1, user2, keeper] = await ethers.getSigners()
 
@@ -200,12 +177,12 @@ describe('E2E: Deployed Contracts', function () {
     const usdtRedeemFee = await gateway.redeemFee(USDT_ADDRESS)
 
     console.log('\nOn-chain config:')
-    console.log(`  Withdrawal delay: ${withdrawalDelay} seconds (enabled: ${withdrawalDelayEnabled})`)
-    console.log(`  Cooldown duration: ${cooldownDuration} seconds (enabled: ${cooldownEnabled})`)
-    console.log(`  Mint fee (USDC): ${mintFee} bps`)
-    console.log(`  Redeem fee (USDC): ${redeemFee} bps`)
-    console.log(`  Mint fee (USDT): ${usdtMintFee} bps`)
-    console.log(`  Redeem fee (USDT): ${usdtRedeemFee} bps`)
+    console.log(`  Withdrawal delay: ${withdrawalDelay.toString()} seconds (enabled: ${withdrawalDelayEnabled})`)
+    console.log(`  Cooldown duration: ${cooldownDuration.toString()} seconds (enabled: ${cooldownEnabled})`)
+    console.log(`  Mint fee (USDC): ${mintFee.toString()} bps`)
+    console.log(`  Redeem fee (USDC): ${redeemFee.toString()} bps`)
+    console.log(`  Mint fee (USDT): ${usdtMintFee.toString()} bps`)
+    console.log(`  Redeem fee (USDT): ${usdtRedeemFee.toString()} bps`)
     console.log(`  User1 USDC balance: ${formatUnits(await usdc.balanceOf(user1.address), 6)}`)
     console.log(`  User1 USDT balance: ${formatUnits(await usdt.balanceOf(user1.address), 6)}`)
   })
@@ -304,7 +281,7 @@ describe('E2E: Deployed Contracts', function () {
 
         const delayEnabled = await gateway.withdrawalDelayEnabled()
         const delay = await gateway.withdrawalDelay()
-        console.log(`    Withdrawal delay: ${delay} seconds (enabled: ${delayEnabled})`)
+        console.log(`    Withdrawal delay: ${delay.toString()} seconds (enabled: ${delayEnabled})`)
 
         // previewRedeem returns expected USDC (accounts for fees)
         const expectedUSDC = await gateway.previewRedeem(USDC_ADDRESS, redeemAmount)
@@ -390,15 +367,18 @@ describe('E2E: Deployed Contracts', function () {
 
         const cooldownEnabled = await stakingVault.cooldownEnabled()
         const cooldownDuration = await stakingVault.cooldownDuration()
-        console.log(`    Cooldown: ${cooldownDuration} seconds (enabled: ${cooldownEnabled})`)
+        console.log(`    Cooldown: ${cooldownDuration.toString()} seconds (enabled: ${cooldownEnabled})`)
 
         // Request redeem
         const tx = await stakingVault.connect(user1).requestRedeem(unstakeShares, user1.address)
         const receipt = await tx.wait()
 
-        const event = receipt.events?.find((e: any) => e.event === 'WithdrawRequested')
-        const requestId = event?.args?.requestId
-        console.log(`    Requested unstake: ${formatUnits(unstakeShares, 18)} shares (requestId: ${requestId})`)
+        const event = receipt.events?.find((e) => e.event === 'WithdrawRequested') as WithdrawRequestedEvent | undefined
+        if (!event) throw new Error('WithdrawRequested event not found')
+        const requestId = event.args.requestId
+        console.log(
+          `    Requested unstake: ${formatUnits(unstakeShares, 18)} shares (requestId: ${requestId.toString()})`,
+        )
 
         const request = await stakingVault.getRequestDetails(requestId)
         expect(request.owner).to.equal(user1.address)

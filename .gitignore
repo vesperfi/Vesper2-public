@@ -25,7 +25,6 @@ artifacts
 cache
 cache_hardhat
 typechain
-gas-report.txt
 
 # Solidity coverage
 coverage

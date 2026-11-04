@@ -4,14 +4,8 @@ import {registerSafeTasks} from '@bloq/safe-ops/hardhat'
 import '@nomicfoundation/hardhat-foundry'
 import '@nomicfoundation/hardhat-chai-matchers'
 import '@nomiclabs/hardhat-ethers'
-import '@nomicfoundation/hardhat-verify'
 import '@typechain/hardhat'
-import 'hardhat-gas-reporter'
-import 'solidity-coverage'
 import 'hardhat-deploy'
-import 'hardhat-log-remover'
-import 'hardhat-contract-sizer'
-import 'hardhat-spdx-license-identifier'
 import './tasks/create-release'
 import './tasks/handoff'
 import './tasks/impersonate-deployer'
@@ -97,17 +91,6 @@ const config: HardhatUserConfig = {
       default: deployer,
     },
   },
-  contractSizer: {
-    alphaSort: true,
-    runOnCompile: process.env.RUN_CONTRACT_SIZER === 'true',
-    disambiguatePaths: false,
-  },
-  gasReporter: {
-    enabled: process.env.REPORT_GAS === 'true',
-    outputFile: 'gas-report.txt',
-    noColors: true,
-    excludeContracts: ['mock/'],
-  },
   paths: {
     sources: './src',
     tests: './test',
@@ -137,21 +120,11 @@ const config: HardhatUserConfig = {
       },
     ],
   },
-  etherscan: {
-    apiKey: process.env.ETHERSCAN_API_KEY || 'noApiKeyNeeded',
-  },
-  spdxLicenseIdentifier: {
-    overwrite: false,
-    runOnCompile: true,
-  },
   typechain: {
     outDir: 'typechain',
   },
   mocha: {
     timeout: 200000,
-    // Note: We can enable parallelism here instead of using the `--parallel`
-    // flag on npm script but it would make coverage to fail
-    // parallel: true
   },
 }
 

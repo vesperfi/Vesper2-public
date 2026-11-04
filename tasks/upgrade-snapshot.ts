@@ -2,10 +2,11 @@ import fs from 'fs'
 import chalk from 'chalk'
 import {task, types} from 'hardhat/config'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {Contract} from 'ethers'
+import {BigNumber, Contract} from 'ethers'
 import {NetworkAddresses} from '../deploy/config'
 import {getImplementation, getProxyAdmin} from '../deploy/helpers/eip1967'
-import {TREASURY_ABI} from './helpers/abis'
+import {callAs} from '../deploy/helpers/typed'
+import {OWNABLE_ABI, TREASURY_ABI} from '../deploy/helpers/abis'
 import {InstanceAliases, deployedInstances, deployedProxyAliases} from './helpers/instances'
 
 // Minimal ABIs so the same snapshot can be read through the live and the upgraded implementation
@@ -66,8 +67,6 @@ const DISTRIBUTOR_ABI = [
   'function hasRole(bytes32,address) view returns (bool)',
   'function pendingYield() view returns (uint256)',
 ]
-const PROXY_ADMIN_ABI = ['function owner() view returns (address)']
-
 const DEFAULT_ADMIN_ROLE = '0x0000000000000000000000000000000000000000000000000000000000000000'
 
 // Accounts that hold or held a role or whitelist entry but are not discoverable on-chain (membership mappings are
@@ -81,19 +80,22 @@ const KNOWN_ACCOUNTS = [
   '0x3054727808624f279Bc4A60584ED6F0e80F8BAaa', // sVesperETH instant withdrawer (Safe nonce #1181)
 ]
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Json = any
+// Plain, diffable JSON: what the snapshot file holds
+type Json = string | number | boolean | null | Json[] | {[key: string]: Json}
 
 // Turns ethers results (BigNumbers, Result arrays with named keys) into plain, diffable JSON
-const toJson = (value: Json): Json => {
-  if (value?._isBigNumber) return value.toString()
+const toJson = (value: unknown): Json => {
+  if (BigNumber.isBigNumber(value)) return value.toString()
   if (Array.isArray(value)) {
     const named = Object.keys(value).filter((k) => isNaN(Number(k)))
-    const record = value as Record<string, Json>
-    if (named.length) return Object.fromEntries(named.map((k) => [k, toJson(record[k])]))
+    if (named.length) {
+      const record = value as unknown as Record<string, unknown>
+      return Object.fromEntries(named.map((k): [string, Json] => [k, toJson(record[k])]))
+    }
     return value.map(toJson)
   }
-  return value
+  // Anything else ethers returns here is a primitive: an address or bytes string, a small integer, a boolean
+  return value as Json
 }
 
 const REVERTED = 'REVERTED'
@@ -101,15 +103,18 @@ const REVERTED = 'REVERTED'
 type BlockTag = number | 'latest'
 
 /**
- * Reads at one block. `call` must succeed; `read` records a revert as REVERTED so a getter missing on one
- * implementation shows up as a diff instead of aborting the snapshot. ethers reports most failed `eth_call`s as
+ * Reads at one block. `call` must succeed, as must `callTyped`, which keeps the ethers type for values that feed
+ * other reads; `read` records a revert as REVERTED so a getter missing on one implementation shows up as a diff
+ * instead of aborting the snapshot. ethers reports most failed `eth_call`s as
  * CALL_EXCEPTION, including RPC errors such as timeouts, so those are recorded as REVERTED too. That can only fail a
  * compare, never pass one: REVERTED differs from any real value, can't be allowed, and fails when on both sides.
  */
 const makeReader = (blockTag: BlockTag) => {
-  const call = async (contract: Contract, method: string, ...args: unknown[]) =>
-    toJson(await contract[method](...args, {blockTag}))
-  const read = async (contract: Contract, method: string, ...args: unknown[]) => {
+  const callTyped = <T>(contract: Contract, method: string, ...args: unknown[]) =>
+    callAs<T>(contract, method, ...args, {blockTag})
+  const call = async (contract: Contract, method: string, ...args: unknown[]): Promise<Json> =>
+    toJson(await callTyped<unknown>(contract, method, ...args))
+  const read = async (contract: Contract, method: string, ...args: unknown[]): Promise<Json> => {
     try {
       return await call(contract, method, ...args)
     } catch (error) {
@@ -118,21 +123,23 @@ const makeReader = (blockTag: BlockTag) => {
     }
   }
   const readAll = async (contract: Contract, methods: string[]) =>
-    Object.fromEntries(await Promise.all(methods.map(async (m) => [m, await read(contract, m)])))
-  return {blockTag, call, read, readAll}
+    Object.fromEntries(
+      await Promise.all(methods.map(async (m): Promise<[string, Json]> => [m, await read(contract, m)])),
+    )
+  return {blockTag, callTyped, call, read, readAll}
 }
 
 type Reader = ReturnType<typeof makeReader>
 
-const perAccount = async (accounts: string[], fn: (account: string) => Promise<Json>) =>
-  Object.fromEntries(await Promise.all(accounts.map(async (a) => [a, await fn(a)])))
+const perAccount = async <T>(accounts: string[], fn: (account: string) => Promise<T>): Promise<Record<string, T>> =>
+  Object.fromEntries(await Promise.all(accounts.map(async (a): Promise<[string, T]> => [a, await fn(a)])))
 
 /**
  * Accounts whose roles and whitelist flags are recorded. Membership mappings are not enumerable on-chain, so this is
  * every account the protocol is known to grant something to: governance, keepers/managers, the Gateway's (enumerable)
  * instant-redeem whitelist, and any extra accounts passed in.
  */
-const candidateAccounts = async (hre: HardhatRuntimeEnvironment, {call}: Reader, extra: string[]) => {
+const candidateAccounts = async (hre: HardhatRuntimeEnvironment, {callTyped}: Reader, extra: string[]) => {
   const {getAddress} = hre.ethers.utils
   const accounts = new Set<string>([...KNOWN_ACCOUNTS, ...extra].map((a) => getAddress(a)))
   const {chainId} = await hre.ethers.provider.getNetwork()
@@ -143,7 +150,7 @@ const candidateAccounts = async (hre: HardhatRuntimeEnvironment, {call}: Reader,
     if (ym) accounts.add(getAddress(ym.address))
     const gw = new Contract((await hre.deployments.get(gateway)).address, GATEWAY_ABI, hre.ethers.provider)
     // Not `read`: a reverted whitelist would silently shrink the accounts every other check covers
-    for (const account of await call(gw, 'getInstantRedeemWhitelist')) accounts.add(getAddress(account))
+    for (const account of await callTyped<string[]>(gw, 'getInstantRedeemWhitelist')) accounts.add(getAddress(account))
   }
   accounts.delete(hre.ethers.constants.AddressZero)
   return [...accounts].sort()
@@ -151,7 +158,7 @@ const candidateAccounts = async (hre: HardhatRuntimeEnvironment, {call}: Reader,
 
 const snapshotStack = async (
   hre: HardhatRuntimeEnvironment,
-  {blockTag, call, read, readAll}: Reader,
+  {blockTag, callTyped, read, readAll}: Reader,
   aliases: InstanceAliases,
   accounts: string[],
 ) => {
@@ -160,25 +167,25 @@ const snapshotStack = async (
     new Contract((await hre.deployments.get(alias)).address, abi, provider)
   const token = await at(aliases.PeggedToken, TOKEN_ABI)
   // The token's own Treasury, not the artifact: while a migration is pending the artifact is the new, empty one
-  const treasury = new Contract(await call(token, 'treasury'), TREASURY_ABI, provider)
+  const treasury = new Contract(await callTyped<string>(token, 'treasury'), TREASURY_ABI, provider)
   const gateway = await at(aliases.Gateway, GATEWAY_ABI)
   const vault = await at(aliases.StakingVault, VAULT_ABI)
   const distributor = await at(aliases.YieldDistributor, DISTRIBUTOR_ABI)
 
   // Inputs to the other reads must exist: a revert here would silently drop whole sections
-  const tokens: string[] = await call(treasury, 'whitelistedTokens')
+  const tokens = await callTyped<string[]>(treasury, 'whitelistedTokens')
   const treasuryRoles = {
     DEFAULT_ADMIN_ROLE,
-    KEEPER_ROLE: await call(treasury, 'KEEPER_ROLE'),
-    UMM_ROLE: await call(treasury, 'UMM_ROLE'),
-    MAINTAINER_ROLE: await call(treasury, 'MAINTAINER_ROLE'),
+    KEEPER_ROLE: await callTyped<string>(treasury, 'KEEPER_ROLE'),
+    UMM_ROLE: await callTyped<string>(treasury, 'UMM_ROLE'),
+    MAINTAINER_ROLE: await callTyped<string>(treasury, 'MAINTAINER_ROLE'),
   }
-  const distributorRole = await call(distributor, 'DISTRIBUTOR_ROLE')
+  const distributorRole = await callTyped<string>(distributor, 'DISTRIBUTOR_ROLE')
   // The peg band moves from the Gateway to the Treasury with the migration. Read where it lives at this block, under
   // a key naming neither, so a compare across the move sees the band pricing uses rather than a getter appearing
   const migrated = (await getImplementation(provider, treasury.address, blockTag)) !== hre.ethers.constants.AddressZero
   const bands = migrated ? treasury : gateway
-  const decimals: number = await call(vault, 'decimals')
+  const decimals = await callTyped<number>(vault, 'decimals')
 
   // `state` is what an upgrade must never change; `derived` depends on prices/time and is reported for review
   const state = {
@@ -190,7 +197,7 @@ const snapshotStack = async (
       tokenConfig: await perAccount(tokens, (t) => read(treasury, 'tokenConfig', t)),
       roles: Object.fromEntries(
         await Promise.all(
-          Object.entries(treasuryRoles).map(async ([name, role]) => [
+          Object.entries(treasuryRoles).map(async ([name, role]): Promise<[string, Record<string, Json>]> => [
             name,
             await perAccount(accounts, (a) => read(treasury, 'hasRole', role, a)),
           ]),
@@ -271,12 +278,14 @@ const snapshotStack = async (
   return {state, derived}
 }
 
+type StackSnapshot = Awaited<ReturnType<typeof snapshotStack>>
+
 const takeSnapshot = async (hre: HardhatRuntimeEnvironment, blockTag: BlockTag, extraAccounts: string[]) => {
   const {provider} = hre.ethers
   const reader = makeReader(blockTag)
   const block = await provider.getBlock(blockTag)
   if (!block) throw new Error(`Block ${blockTag} does not exist on ${hre.network.name} (not mined yet?)`)
-  const proxies: Json = {}
+  const proxies: Record<string, {address: string; implementation: string; admin: string; adminOwner: Json}> = {}
   for (const alias of await deployedProxyAliases(hre)) {
     const {address} = await hre.deployments.get(alias)
     const admin = await getProxyAdmin(provider, address, blockTag)
@@ -284,12 +293,12 @@ const takeSnapshot = async (hre: HardhatRuntimeEnvironment, blockTag: BlockTag, 
       address,
       implementation: await getImplementation(provider, address, blockTag),
       admin,
-      adminOwner: await reader.call(new Contract(admin, PROXY_ADMIN_ABI, provider), 'owner'),
+      adminOwner: await reader.call(new Contract(admin, OWNABLE_ABI, provider), 'owner'),
     }
   }
 
   const accounts = await candidateAccounts(hre, reader, extraAccounts)
-  const stacks: Json = {}
+  const stacks: Record<string, StackSnapshot> = {}
   for (const [name, aliases] of Object.entries(await deployedInstances(hre))) {
     stacks[name] = await snapshotStack(hre, reader, aliases, accounts)
   }
@@ -297,17 +306,23 @@ const takeSnapshot = async (hre: HardhatRuntimeEnvironment, blockTag: BlockTag, 
   return {network: hre.network.name, block: block.number, timestamp: block.timestamp, accounts, proxies, stacks}
 }
 
+type Snapshot = Awaited<ReturnType<typeof takeSnapshot>>
+
+// A baseline is a snapshot this task wrote, read back as such
+const readSnapshot = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as Snapshot
+
 // Flattens to `a.b.c -> value` so diffs point at the exact field
-const flatten = (value: Json, prefix = '', out: Record<string, string> = {}) => {
+const flatten = (value: unknown, prefix = '', out: Record<string, string> = {}) => {
   if (value !== null && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) flatten(v, prefix ? `${prefix}.${k}` : k, out)
+    for (const [k, v] of Object.entries(value as Record<string, unknown>))
+      flatten(v, prefix ? `${prefix}.${k}` : k, out)
   } else {
     out[prefix] = JSON.stringify(value)
   }
   return out
 }
 
-const diff = (before: Json, after: Json) => diffFlat(flatten(before), flatten(after))
+const diff = (before: unknown, after: unknown) => diffFlat(flatten(before), flatten(after))
 
 const diffFlat = (a: Record<string, string>, b: Record<string, string>) =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])]
@@ -328,6 +343,14 @@ const globToRegExp = (glob: string) =>
       .join('.*')}$`,
   )
 
+interface SnapshotArgs {
+  out?: string
+  compare?: string
+  accounts?: string
+  allow?: string
+  block?: number
+}
+
 task(
   'upgrade-snapshot',
   'Snapshot Vesper2 proxies and state; with --compare, fail if anything but implementations changed',
@@ -345,25 +368,23 @@ task(
     undefined,
     types.int,
   )
-  .setAction(async ({out, compare, accounts, allow, block}, hre) => {
+  .setAction(async ({out, compare, accounts, allow, block}: SnapshotArgs, hre) => {
     if (allow && !compare) throw new Error('--allow only applies with --compare')
+    const before = compare ? readSnapshot(compare) : undefined
     const extraAccounts: string[] = accounts ? accounts.split(',') : []
-    if (compare) {
-      // Read the same accounts as the baseline so new candidates don't show up as diffs
-      extraAccounts.push(...JSON.parse(fs.readFileSync(compare, 'utf8')).accounts)
-    }
+    // Read the same accounts as the baseline so new candidates don't show up as diffs
+    if (before) extraAccounts.push(...before.accounts)
     const snapshot = await takeSnapshot(hre, block ?? 'latest', extraAccounts)
 
     if (out) {
       fs.writeFileSync(out, `${JSON.stringify(snapshot, null, 2)}\n`)
       console.log(`Snapshot of block ${snapshot.block} written to ${out}`)
     }
-    if (!compare) {
+    if (!before) {
       if (!out) console.log(JSON.stringify(snapshot, null, 2))
       return
     }
 
-    const before = JSON.parse(fs.readFileSync(compare, 'utf8'))
     // The baseline is also read back at its block for new accounts, so it must come from this chain and precede it
     if (before.network !== hre.network.name) {
       throw new Error(`${compare} was taken on ${before.network}, not ${hre.network.name}`)
@@ -377,7 +398,7 @@ task(
     // YieldManager) have no values in the baseline, so read them at the baseline's block: a role or whitelist entry
     // they gained in between is then a change like any other
     const baselineAccounts = new Set<string>(before.accounts)
-    const newAccounts = snapshot.accounts.filter((a: string) => !baselineAccounts.has(a))
+    const newAccounts = snapshot.accounts.filter((a) => !baselineAccounts.has(a))
     const reread = newAccounts.length ? await takeSnapshot(hre, before.block, newAccounts) : undefined
     const touchesNewAccount = (key: string) => key.split('.').some((part) => newAccounts.includes(part))
     const baselineState = (name: string) => {
@@ -412,7 +433,7 @@ task(
     console.log(derivedChanges.map(print).join('\n') || '    (unchanged)')
     if (newAccounts.length) {
       console.log(chalk.bold(`\nNew accounts, compared with their values at block ${before.block}:`))
-      console.log(newAccounts.map((a: string) => `    ${a}`).join('\n'))
+      console.log(newAccounts.map((a) => `    ${a}`).join('\n'))
     }
 
     // A value that reverts on both sides compares equal and proves nothing, so it fails too. A revert on one side
@@ -428,7 +449,7 @@ task(
 
     // Only stack state can be expected to change. Proxy admins and their owners never can, and neither can a value
     // that reverts on either side: a getter that starts or stops reverting is what the compare exists to catch.
-    const allowed = ((allow as string | undefined) ?? '')
+    const allowed = (allow ?? '')
       .split(',')
       .map((g) => g.trim())
       .filter(Boolean)

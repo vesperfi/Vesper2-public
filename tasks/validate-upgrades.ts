@@ -5,13 +5,13 @@ import {deployedProxyAliases} from './helpers/instances'
 
 task('validate-upgrades', "Check each proxy can be upgraded to this repo's implementation without breaking storage")
   .addOptionalParam('only', 'Comma separated proxy aliases to check (default: every deployed upgradeable contract)')
-  .setAction(async ({only}, hre) => {
+  .setAction(async ({only}: {only?: string}, hre) => {
     // Loaded here, not at config load: upgrades-core would otherwise slow down every hardhat command
     const {checkUpgradeSafety} = await import('@bloq/upgrade-safety')
     await hre.run('compile', {quiet: true})
 
     // Instances not yet deployed on this network (e.g. vesper-btc on ethereum) have no live layout to check against
-    const aliases: string[] = only ? only.split(',') : await deployedProxyAliases(hre)
+    const aliases = only ? only.split(',') : await deployedProxyAliases(hre)
     let failed = 0
     for (const alias of aliases) {
       const config = UpgradableContracts[alias]

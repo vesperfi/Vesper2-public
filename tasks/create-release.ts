@@ -1,14 +1,26 @@
 import {task} from 'hardhat/config'
 import fs from 'fs'
+import {Deployment} from 'hardhat-deploy/types'
 import {getImplementation, getProxyAdmin} from '../deploy/helpers/eip1967'
-import {TREASURY_ABI} from './helpers/abis'
+import {contractAs} from '../deploy/helpers/typed'
+import {
+  ERC20_ABI,
+  Erc20Reader,
+  GATEWAY_ABI,
+  GatewayReader,
+  PEGGED_TOKEN_ABI,
+  PeggedTokenReader,
+  TREASURY_ABI,
+  TreasuryReader,
+} from '../deploy/helpers/abis'
 import {INSTANCES} from './helpers/instances'
+import {ReleaseContract, ReleaseManifest} from './helpers/release'
 
 /**
  * Generate a release manifest from the deploy artifacts and on-chain state.
  *
  * Output: releases/<instance>/<network>-<version>.json, the schema consumed by the e2e suite
- * (test/e2e/deployed-contracts.test.ts) and scripts/run-e2e-tests.sh:
+ * (test/e2e/deployed-contracts.test.ts) and scripts/run-e2e-tests.sh, typed in ./helpers/release.ts:
  *
  *   { version, notes?, network, chainId, instance,
  *     contracts: {
@@ -49,10 +61,8 @@ import {INSTANCES} from './helpers/instances'
  *   npx hardhat create-release --release 1.1.1 --notes "upgrade YieldDistributor" --network ethereum
  */
 
-// Roles that may be absent: post-launch periphery is included only once deployed
-const OPTIONAL_ROLES = ['YieldManager']
-
-const readJson = (file: string) => JSON.parse(fs.readFileSync(file).toString())
+// Deploy artifacts and manifests are files this repo writes, read back as what it wrote
+const readJson = <T>(file: string): T => JSON.parse(fs.readFileSync(file).toString()) as T
 
 // Compares `x.y.z[-pre]` versions; a pre-release sorts before its release
 const compareVersions = (a: string, b: string): number => {
@@ -72,7 +82,12 @@ const compareVersions = (a: string, b: string): number => {
   return x.pre < y.pre ? -1 : 1
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+interface ReleaseArgs {
+  release: string
+  instance?: string
+  notes?: string
+}
+
 task(
   'create-release',
   'Generate a release manifest (releases/<instance>/<network>-<version>.json) from deploy artifacts',
@@ -80,7 +95,7 @@ task(
   .addParam('release', 'Release semantic version, e.g. 1.1.1')
   .addOptionalParam('instance', 'Limit to one instance dir (e.g. vesper-usd). Default: every deployed instance.')
   .addOptionalParam('notes', 'One-line change note stored in the manifest (what this release adds/changes)')
-  .setAction(async ({release, instance, notes}, hre) => {
+  .setAction(async ({release, instance, notes}: ReleaseArgs, hre) => {
     const {ethers} = hre
     const network = hre.network.name
     const dir = `./deployments/${network}`
@@ -89,7 +104,7 @@ task(
     }
 
     const exists = (alias: string) => fs.existsSync(`${dir}/${alias}.json`)
-    const get = (alias: string) => readJson(`${dir}/${alias}.json`)
+    const get = (alias: string) => readJson<Deployment>(`${dir}/${alias}.json`)
 
     if (instance && !INSTANCES[instance]) {
       throw new Error(`Unknown instance '${instance}'. Known: ${Object.keys(INSTANCES).join(', ')}`)
@@ -103,7 +118,7 @@ task(
       if (/_(Proxy|ProxyAdmin|Implementation)\.json$/.test(file)) continue
       deployedAliases[get(file.replace('.json', '')).address.toLowerCase()] = file.replace('.json', '')
     }
-    const pending: {file: string; latest: string; data: any}[] = []
+    const pending: {file: string; latest: string; data: ReleaseManifest}[] = []
 
     for (const instDir of targets) {
       const roles = INSTANCES[instDir]
@@ -117,7 +132,7 @@ task(
       }
 
       // address only, plus implementation/proxyAdmin iff a ProxyAdmin deploy exists (= upgradeable)
-      const contract = async (alias: string) => {
+      const contract = async (alias: string): Promise<ReleaseContract> => {
         const {address} = get(alias)
         if (!exists(`${alias}_ProxyAdmin`)) return {address}
         const implementation = await getImplementation(ethers.provider, address)
@@ -130,41 +145,45 @@ task(
         }
         return {address, implementation, proxyAdmin: await getProxyAdmin(ethers.provider, address)}
       }
-
-      const contracts: any = {}
-      for (const [role, alias] of Object.entries(roles)) {
-        if (!exists(alias)) {
-          if (OPTIONAL_ROLES.includes(role)) continue
-          throw new Error(`${instDir}: ${alias}.json missing from ${dir}`)
-        }
-        contracts[role] = await contract(alias)
+      // Every core role must be deployed; post-launch periphery is included only once it is
+      const required = (alias: string) => {
+        if (!exists(alias)) throw new Error(`${instDir}: ${alias}.json missing from ${dir}`)
+        return contract(alias)
       }
+      const optional = (alias: string) => (exists(alias) ? contract(alias) : undefined)
 
-      const token = await ethers.getContractAt(
-        [
-          'function name() view returns (string)',
-          'function symbol() view returns (string)',
-          'function treasury() view returns (address)',
-        ],
-        contracts.PeggedToken.address,
-      )
+      const peggedToken = await required(roles.PeggedToken)
+      const treasuryEntry = await required(roles.Treasury)
+      const gatewayEntry = await required(roles.Gateway)
+      const stakingVault = await required(roles.StakingVault)
+      const yieldDistributor = await required(roles.YieldDistributor)
+      const yieldManager = await optional(roles.YieldManager)
+
+      const token = contractAs<PeggedTokenReader>(await ethers.getContractAt(PEGGED_TOKEN_ABI, peggedToken.address))
       // A Treasury migration records the new Treasury before the Safe executes it, as an upgrade does
-      const liveTreasury: string = await token.treasury()
-      if (liveTreasury.toLowerCase() !== contracts.Treasury.address.toLowerCase()) {
+      const liveTreasury = await token.treasury()
+      if (liveTreasury.toLowerCase() !== treasuryEntry.address.toLowerCase()) {
         throw new Error(
-          `${roles.Treasury}: migration to ${contracts.Treasury.address} still pending in the Safe (live: ` +
+          `${roles.Treasury}: migration to ${treasuryEntry.address} still pending in the Safe (live: ` +
             `${liveTreasury}). Nothing written.`,
         )
       }
-      contracts.PeggedToken = {...contracts.PeggedToken, name: await token.name(), symbol: await token.symbol()}
+      const contracts: ReleaseManifest['contracts'] = {
+        PeggedToken: {...peggedToken, name: await token.name(), symbol: await token.symbol()},
+        Treasury: treasuryEntry,
+        Gateway: gatewayEntry,
+        StakingVault: stakingVault,
+        YieldDistributor: yieldDistributor,
+        ...(yieldManager ? {YieldManager: yieldManager} : {}),
+      }
 
       // Not best-effort: an immutable manifest must never record an RPC failure as "no collateral"
-      const whitelistedTokens: Record<string, any> = {}
+      const whitelistedTokens: ReleaseManifest['whitelistedTokens'] = {}
       const oracles: Record<string, {address: string}> = {}
-      const treasury = await ethers.getContractAt(TREASURY_ABI, contracts.Treasury.address)
+      const treasury = contractAs<TreasuryReader>(await ethers.getContractAt(TREASURY_ABI, treasuryEntry.address))
       for (const collateral of await treasury.whitelistedTokens()) {
         const cfg = await treasury.tokenConfig(collateral)
-        const erc20 = await ethers.getContractAt(['function symbol() view returns (string)'], collateral)
+        const erc20 = contractAs<Erc20Reader>(await ethers.getContractAt(ERC20_ABI, collateral))
         whitelistedTokens[collateral] = {
           symbol: await erc20.symbol(),
           token: collateral,
@@ -176,9 +195,9 @@ task(
         if (oracleAlias) oracles[oracleAlias] = {address: cfg.oracle}
       }
 
-      const gateway = await ethers.getContractAt(['function owner() view returns (address)'], contracts.Gateway.address)
+      const gateway = contractAs<GatewayReader>(await ethers.getContractAt(GATEWAY_ABI, gatewayEntry.address))
 
-      const releaseData = {
+      const releaseData: ReleaseManifest = {
         version: release,
         ...(notes ? {notes} : {}),
         network,
@@ -209,9 +228,11 @@ task(
     }
 
     // A release cut for an older version (e.g. a backfill) must not move latest back
-    const behind = pending
-      .filter(({latest}) => fs.existsSync(latest) && compareVersions(release, readJson(latest).version) < 0)
-      .map(({latest}) => `${latest} (${readJson(latest).version})`)
+    const behind = pending.flatMap(({latest}) => {
+      if (!fs.existsSync(latest)) return []
+      const {version} = readJson<ReleaseManifest>(latest)
+      return compareVersions(release, version) < 0 ? [`${latest} (${version})`] : []
+    })
     if (behind.length) {
       throw new Error(`${release} is older than the latest release: ${behind.join(', ')}. Nothing written.`)
     }

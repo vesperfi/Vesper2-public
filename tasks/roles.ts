@@ -1,6 +1,8 @@
 import {task} from 'hardhat/config'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import fs from 'fs'
+import {callAs, readAs} from '../deploy/helpers/typed'
+import {TxBuilderTransaction} from './helpers/safe-tx-builder'
 
 /**
  * Manage operational roles on one or more instances (grant / revoke / renounce).
@@ -57,6 +59,15 @@ const resolveInstances = (hre: HardhatRuntimeEnvironment, instanceArg?: string):
   return Object.keys(INSTANCES).filter((i) => deployed(INSTANCES[i]))
 }
 
+interface RolesArgs {
+  action: string
+  role: string
+  account: string
+  on?: string
+  instance?: string
+  dryRun: boolean
+}
+
 task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor across instances')
   .addOptionalParam('action', 'grant | revoke | renounce (default: grant)', 'grant')
   .addParam(
@@ -67,14 +78,14 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
   .addOptionalParam('on', 'Treasury | YieldDistributor (only needed for a raw 0x role id)')
   .addOptionalParam('instance', `${Object.keys(INSTANCES).join(' | ')} | all (default: all deployed)`)
   .addFlag('dryRun', 'Print planned changes without sending')
-  .setAction(async ({action, role, account, on, instance, dryRun}, hre) => {
+  .setAction(async ({action, role, account, on, instance, dryRun}: RolesArgs, hre) => {
     const {ethers, deployments} = hre
-    const {read, rawTx, get, catchUnknownSigner} = deployments
+    const {rawTx, get, catchUnknownSigner} = deployments
 
     if (!['grant', 'revoke', 'renounce'].includes(action)) {
       throw new Error(`--action must be grant | revoke | renounce (got '${action}')`)
     }
-    const accounts = account.split(',').map((a: string) => ethers.utils.getAddress(a.trim()))
+    const accounts = account.split(',').map((a) => ethers.utils.getAddress(a.trim()))
 
     // Resolve each requested role → {name, isRaw, contract}. Named roles infer their contract.
     const resolveRole = (r: string) => {
@@ -94,9 +105,9 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
       }
       return {name: r, isRaw, contractKind}
     }
-    const roles: ReturnType<typeof resolveRole>[] = role
+    const roles = role
       .split(',')
-      .map((r: string) => r.trim())
+      .map((r) => r.trim())
       .filter(Boolean)
       .map(resolveRole)
 
@@ -115,7 +126,7 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
     console.log(`  Instances: ${instances.join(', ') || '(none deployed)'}\n`)
 
     // Calls whose signer (the DEFAULT_ADMIN) isn't available here get collected into a Safe batch.
-    const batch: any[] = [] // eslint-disable-line @typescript-eslint/no-explicit-any
+    const batch: TxBuilderTransaction[] = []
     let safeAddr = ''
 
     for (const inst of instances) {
@@ -125,12 +136,12 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
         const alias = contractKind === 'Treasury' ? `${base}Treasury` : `${base}YieldDistributor`
         const {abi, address: artifactAddr} = await get(alias)
         // The token's own Treasury, not the artifact: while a migration is pending the artifact is the new, empty one
-        const addr: string = contractKind === 'Treasury' ? await read(base, 'treasury') : artifactAddr
+        const addr = contractKind === 'Treasury' ? await readAs<string>(hre, base, 'treasury') : artifactAddr
         const target = new ethers.Contract(addr, abi, ethers.provider)
-        const roleId: string = isRaw ? name : await target[name]() // role-constant getter → bytes32
+        const roleId = isRaw ? name : await callAs<string>(target, name) // role-constant getter → bytes32
 
         for (const acct of accounts) {
-          const has: boolean = await target.hasRole(roleId, acct)
+          const has = await callAs<boolean>(target, 'hasRole', roleId, acct)
           if (action === 'grant' && has) {
             console.log(`  ✓ ${name} → ${acct} already held — skip`)
             continue
@@ -140,7 +151,7 @@ task('roles', 'Grant / revoke / renounce role(s) on Treasury or YieldDistributor
             continue
           }
           // grant/revoke are sent by the admin; renounce must be sent by the account itself.
-          const from: string = action === 'renounce' ? acct : await target.defaultAdmin()
+          const from = action === 'renounce' ? acct : await callAs<string>(target, 'defaultAdmin')
           if (dryRun) {
             console.log(`  ⇢ WOULD ${action} ${name} → ${acct} (from ${from})`)
             continue
