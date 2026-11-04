@@ -2,6 +2,8 @@ import {task} from 'hardhat/config'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import fs from 'fs'
 import {getNetworkAddresses} from '../deploy/config'
+import {readAs} from '../deploy/helpers/typed'
+import {TxBuilderTransaction} from './helpers/safe-tx-builder'
 
 /**
  * Governance handoff task.
@@ -37,8 +39,6 @@ import {getNetworkAddresses} from '../deploy/config'
  *   npx hardhat handoff --phase initiate --instance all --network ethereum
  *   npx hardhat handoff --phase accept --instance all --network ethereum
  */
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const ZERO = '0x0000000000000000000000000000000000000000'
 
@@ -98,13 +98,20 @@ const resolveInstances = (hre: HardhatRuntimeEnvironment, instanceArg?: string):
 }
 
 // --- current-holder reads (via hardhat-deploy's saved ABIs) ---
-const currentHolder = async (hre: HardhatRuntimeEnvironment, p: Point): Promise<string> =>
-  hre.deployments.read(p.alias, p.kind === 'defaultAdmin' ? 'defaultAdmin' : 'owner')
+const currentHolder = (hre: HardhatRuntimeEnvironment, p: Point): Promise<string> =>
+  readAs<string>(hre, p.alias, p.kind === 'defaultAdmin' ? 'defaultAdmin' : 'owner')
 
 const pending = async (hre: HardhatRuntimeEnvironment, p: Point): Promise<string> => {
-  if (p.kind === 'ownable2step') return hre.deployments.read(p.alias, 'pendingOwner')
-  if (p.kind === 'defaultAdmin') return (await hre.deployments.read(p.alias, 'pendingDefaultAdmin')).newAdmin
+  if (p.kind === 'ownable2step') return readAs<string>(hre, p.alias, 'pendingOwner')
+  if (p.kind === 'defaultAdmin') return (await readAs<{newAdmin: string}>(hre, p.alias, 'pendingDefaultAdmin')).newAdmin
   return ZERO // plain Ownable is single-step: no pending state
+}
+
+interface HandoffArgs {
+  phase: string
+  instance?: string
+  safe?: string
+  dryRun: boolean
 }
 
 task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmins) to the Safe/GOVERNOR')
@@ -112,7 +119,7 @@ task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmi
   .addOptionalParam('instance', `${Object.keys(INSTANCES).join(' | ')} | all (default: all deployed)`)
   .addOptionalParam('safe', 'Target owner (Safe). Default: config GNOSIS_SAFE_ADDRESS || GOVERNOR')
   .addFlag('dryRun', 'Print planned actions without sending (initiate only)')
-  .setAction(async ({phase, instance, safe, dryRun}, hre) => {
+  .setAction(async ({phase, instance, safe, dryRun}: HandoffArgs, hre) => {
     if (!['initiate', 'accept', 'verify'].includes(phase)) {
       throw new Error(`--phase must be initiate | accept | verify (got '${phase}')`)
     }
@@ -147,7 +154,7 @@ task('handoff', 'Transfer instance governance (owners, DEFAULT_ADMINs, ProxyAdmi
       }
 
       if (phase === 'accept') {
-        const txs: any[] = []
+        const txs: TxBuilderTransaction[] = []
         for (const p of points) {
           if (p.kind === 'ownable') continue // 1-step, no accept
           const holder = await currentHolder(hre, p)

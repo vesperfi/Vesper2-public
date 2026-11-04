@@ -2,6 +2,7 @@ import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {deployNonUpgradeable, grantRoleIfNeeded, ContractAliases, NonUpgradableContracts} from '../../../helpers'
 import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
+import {readAs} from '../../../helpers/typed'
 
 const {VesperBTC, VesperBTCTreasury, VesperBTCYieldDistributor, VesperBTCYieldManager} = ContractAliases
 
@@ -21,7 +22,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   }
 
   const {deployments} = hre
-  const {get, read} = deployments
+  const {get} = deployments
 
   const {address: peggedTokenAddress} = await get(VesperBTC)
   const {address: yieldDistributorAddress} = await get(VesperBTCYieldDistributor)
@@ -31,10 +32,10 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     yieldDistributorAddress,
   ])
 
-  const ummRole = await read(VesperBTCTreasury, 'UMM_ROLE')
+  const ummRole = await readAs<string>(hre, VesperBTCTreasury, 'UMM_ROLE')
   await grantRoleIfNeeded(hre, VesperBTCTreasury, ummRole, yieldManagerAddress)
 
-  const distributorRole = await read(VesperBTCYieldDistributor, 'DISTRIBUTOR_ROLE')
+  const distributorRole = await readAs<string>(hre, VesperBTCYieldDistributor, 'DISTRIBUTOR_ROLE')
   await grantRoleIfNeeded(hre, VesperBTCYieldDistributor, distributorRole, yieldManagerAddress)
 }
 

@@ -53,5 +53,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Generate contract types
+        run: npx hardhat typechain
+
       - name: Lint
         run: npm run lint

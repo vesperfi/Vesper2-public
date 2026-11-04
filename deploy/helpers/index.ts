@@ -5,6 +5,7 @@ import Address from './address'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 import {assertUpgradeSafety} from '@bloq/upgrade-safety'
 import {getImplementation, getProxyAdmin} from './eip1967'
+import {readAs} from './typed'
 import {UpgradableContracts, NonUpgradableContracts, ContractAliases} from '../config'
 
 const {GOVERNOR} = Address
@@ -67,7 +68,7 @@ export const deployUpgradable = async ({
   implementationAddress?: string | undefined
 }> => {
   const {
-    deployments: {deploy, save, getOrNull, fetchIfDifferent, execute, read},
+    deployments: {deploy, save, getOrNull, fetchIfDifferent, execute},
     getNamedAccounts,
     ethers,
   } = hre
@@ -171,7 +172,7 @@ export const deployUpgradable = async ({
     // `owner` is the deployer, not the Safe that owns the live ProxyAdmin, so the upgrade must be queued for the Safe
     // just as on mainnet. Use hardhat-deploy's `execute` (it honors `from`, unlike raw ethers which would default to
     // account[0] and revert OwnableUnauthorizedAccount against a Safe-owned ProxyAdmin).
-    const proxyAdminOwner: string = await read(proxyAdminAlias, 'owner')
+    const proxyAdminOwner = await readAs<string>(hre, proxyAdminAlias, 'owner')
     const executeFn = () =>
       execute(
         proxyAdminAlias,
@@ -214,9 +215,8 @@ export const deployUpgradable = async ({
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const defaultIsCurrentValueUpdated = (currentValue: any, newValue: any) =>
-  currentValue.toString() === newValue.toString()
+const defaultIsCurrentValueUpdated = (currentValue: unknown, newValue: unknown) =>
+  String(currentValue) === String(newValue)
 
 interface UpdateParamProps {
   contractAlias: string
@@ -225,8 +225,7 @@ interface UpdateParamProps {
   writeMethod: string
   writeArgs?: string[]
   // Custom comparison function for complex cases
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  isCurrentValueUpdated?: (currentValue: any, newValue: any) => boolean
+  isCurrentValueUpdated?: (currentValue: unknown, newValue: string[] | undefined) => boolean
   // Optional: specify the governor/owner address for the contract
   // If not provided, will try to read from contract's owner() or governor()
   governorOverride?: string
@@ -257,12 +256,10 @@ export const updateParamIfNeeded = async (
   }: UpdateParamProps,
 ): Promise<void> => {
   const {deployments} = hre
-  const {read, execute} = deployments
+  const {execute} = deployments
 
   try {
-    const currentValue = readArgs
-      ? await read(contractAlias, readMethod, ...readArgs)
-      : await read(contractAlias, readMethod)
+    const currentValue = await readAs<unknown>(hre, contractAlias, readMethod, ...(readArgs ?? []))
 
     const {isArray} = Array
 
@@ -287,7 +284,7 @@ export const updateParamIfNeeded = async (
       } else {
         // Try to read owner() first (for Ownable contracts), then fall back to other methods
         try {
-          governor = await read(contractAlias, 'owner')
+          governor = await readAs<string>(hre, contractAlias, 'owner')
         } catch {
           // If owner() doesn't exist, this might be an AccessControl contract
           // In that case, use GOVERNOR from Address config
@@ -359,15 +356,15 @@ export const grantRoleIfNeeded = async (
   account: string,
 ): Promise<void> => {
   const {deployments} = hre
-  const {read, execute} = deployments
+  const {execute} = deployments
 
-  const hasRole = await read(contractAlias, 'hasRole', role, account)
+  const hasRole = await readAs<boolean>(hre, contractAlias, 'hasRole', role, account)
 
   if (!hasRole) {
     // Get admin from contract (usually DEFAULT_ADMIN_ROLE holder)
     let admin: string
     try {
-      admin = await read(contractAlias, 'owner')
+      admin = await readAs<string>(hre, contractAlias, 'owner')
     } catch {
       admin = GOVERNOR
     }

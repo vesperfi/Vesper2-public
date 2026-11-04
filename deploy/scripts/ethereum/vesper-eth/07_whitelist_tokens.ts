@@ -3,6 +3,7 @@ import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
+import {readAs} from '../../../helpers/typed'
 import Address from '../../../helpers/address'
 
 const {VesperETH, VesperETHTreasury, WethPriceFeedAdapter} = ContractAliases
@@ -36,10 +37,10 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   }
 
   const {deployments} = hre
-  const {read, execute, get} = deployments
+  const {execute, get} = deployments
 
   // The Treasury's default admin: the deployer before the handoff, the Safe after it (calls from the Safe are staged)
-  const admin: string = await read(VesperETHTreasury, 'defaultAdmin')
+  const admin = await readAs<string>(hre, VesperETHTreasury, 'defaultAdmin')
 
   const {address: wethOracleAddress} = await get(WethPriceFeedAdapter)
 
@@ -64,7 +65,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     }
 
     // Check if token is already whitelisted
-    const isWhitelisted = await read(VesperETHTreasury, 'isWhitelistedToken', token)
+    const isWhitelisted = await readAs<boolean>(hre, VesperETHTreasury, 'isWhitelistedToken', token)
 
     if (!isWhitelisted) {
       console.log(`Adding ${name} to VesperETHTreasury whitelist...`)

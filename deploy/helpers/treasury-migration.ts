@@ -1,9 +1,25 @@
 import chalk from 'chalk'
-import {BigNumber, Contract, ethers} from 'ethers'
+import {BaseContract, BigNumber, ethers} from 'ethers'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
+import {Deployment} from 'hardhat-deploy/types'
 import Address from './address'
 import {IMPLEMENTATION_SLOT, getImplementation, getProxyAdmin} from './eip1967'
 import {deployUpgradable} from '.'
+import {contractAs, readAs} from './typed'
+import {
+  ERC20_ABI,
+  Erc20Reader,
+  GATEWAY_ABI,
+  OWNABLE_ABI,
+  OwnableReader,
+  PEGGED_TOKEN_ABI,
+  PegBandReader,
+  PeggedTokenReader,
+  TREASURY_ABI,
+  TreasuryReader,
+  YIELD_VAULT_ABI,
+  YieldVaultReader,
+} from './abis'
 import {listStagedSafeBatches, stageSafeTx, stagedFilesThisRun} from '@bloq/safe-ops/hardhat'
 
 const {log} = console
@@ -14,55 +30,14 @@ const DEFAULT_ADMIN_ROLE = '0x00000000000000000000000000000000000000000000000000
 /** Opt-in: a routine deploy run never starts a migration, it has to be asked for. */
 export const MIGRATE_TREASURY_ENV = 'MIGRATE_TREASURY'
 
-const TREASURY_ABI = [
-  'function owner() view returns (address)',
-  'function PEGGED_TOKEN() view returns (address)',
-  'function whitelistedTokens() view returns (address[])',
-  'function isWhitelistedToken(address token_) view returns (bool)',
-  'function tokenConfig(address token_) view returns (address vault, address oracle, uint256 stalePeriod, bool depositActive, bool withdrawActive, uint8 decimals)',
-  'function priceTolerance() view returns (uint256)',
-  'function swapper() view returns (address)',
-  'function hasRole(bytes32 role, address account) view returns (bool)',
-  'function defaultAdminDelay() view returns (uint48)',
-  'function pendingDefaultAdmin() view returns (address newAdmin, uint48 schedule)',
-  'function pendingDefaultAdminDelay() view returns (uint48 newDelay, uint48 schedule)',
-  'function addToWhitelist(address token_, address vault_, address oracle_, uint256 stalePeriod_)',
-  'function grantRole(bytes32 role, address account)',
-  'function revokeRole(bytes32 role, address account)',
-  'function pegBand(address token_) view returns (uint256)',
-  'function updatePegBand(address token_, uint256 newPegBand_)',
-  'function updatePriceTolerance(uint256 newPriceTolerance_)',
-  'function updateSwapper(address swapper_)',
-  'function setDepositActive(address token_, bool active_)',
-  'function setWithdrawActive(address token_, bool active_)',
-  'function migrate(address newTreasury_)',
-  'event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)',
-  'event Migrated(address indexed newTreasury)',
-]
+const treasuryAt = async (hre: HardhatRuntimeEnvironment, address: string) =>
+  contractAs<TreasuryReader>(await hre.ethers.getContractAt(TREASURY_ABI, address))
 
-const PEGGED_TOKEN_ABI = [
-  'function owner() view returns (address)',
-  'function gateway() view returns (address)',
-  'function treasury() view returns (address)',
-  'function updateTreasury(address newTreasury_)',
-]
+const vaultAt = async (hre: HardhatRuntimeEnvironment, address: string) =>
+  contractAs<YieldVaultReader>(await hre.ethers.getContractAt(YIELD_VAULT_ABI, address))
 
-// A Treasury from before the migration has no peg band: the Gateway held it
-const GATEWAY_ABI = ['function pegBand(address token_) view returns (uint256)']
-
-const YIELD_VAULT_ABI = [
-  'function isWhitelisted(address account_) view returns (bool)',
-  'function owner() view returns (address)',
-  'function maintainers() view returns (address[])',
-  'function addToWhitelist(address account_)',
-  'function removeFromWhitelist(address account_)',
-]
-
-const ERC20_ABI = [
-  'function balanceOf(address account_) view returns (uint256)',
-  'function symbol() view returns (string)',
-  'event Transfer(address indexed from, address indexed to, uint256 value)',
-]
+const erc20At = async (hre: HardhatRuntimeEnvironment, address: string) =>
+  contractAs<Erc20Reader>(await hre.ethers.getContractAt(ERC20_ABI, address))
 
 interface TokenState {
   token: string
@@ -110,12 +85,26 @@ const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toL
 
 const previousAlias = (treasuryAlias: string) => `${treasuryAlias}_Previous`
 
+// hardhat-deploy leaves `linkedData` untyped. This module is the only writer of the `_Previous` record's linkedData,
+// so reading it back as the MigrationRecord it wrote is safe
+const migrationRecord = (previous: Deployment) => previous.linkedData as MigrationRecord | undefined
+
 const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
 
 const ROLE_NAMES = new Map(['KEEPER_ROLE', 'MAINTAINER_ROLE', 'UMM_ROLE'].map((name) => [ethers.utils.id(name), name]))
 const roleName = (role: string) => ROLE_NAMES.get(role) ?? role
 
 const treasuryInterface = new ethers.utils.Interface(TREASURY_ABI)
+
+// RoleGranted(bytes32 indexed role, address indexed account, address indexed sender); `args` is an untyped Result
+const decodeRoleGranted = (entry: ethers.providers.Log) => {
+  const {args} = treasuryInterface.parseLog(entry)
+  return {role: args.role as string, account: args.account as string}
+}
+
+// Transfer(address indexed from, address indexed to, uint256 value)
+const transferValue = (erc20: Erc20Reader, entry: ethers.providers.Log) =>
+  erc20.interface.parseLog(entry).args.value as BigNumber
 
 /** Every `treasury` event matching `topics` from `fromBlock` to `blockTag`, fetched in chunks the node accepts. */
 const treasuryLogs = async (
@@ -149,14 +138,14 @@ const treasuryLogs = async (
  */
 const readRoles = async (
   hre: HardhatRuntimeEnvironment,
-  treasury: Contract,
+  treasury: TreasuryReader,
   fromBlock: number,
   blockTag: BlockTag,
 ): Promise<Map<string, string[]>> => {
   const candidates = new Map<string, Set<string>>()
   const topics = [treasuryInterface.getEventTopic('RoleGranted')]
   for (const entry of await treasuryLogs(hre, treasury.address, topics, fromBlock, blockTag)) {
-    const {role, account} = treasuryInterface.parseLog(entry).args
+    const {role, account} = decodeRoleGranted(entry)
     if (role === DEFAULT_ADMIN_ROLE) continue
     if (!candidates.has(role)) candidates.set(role, new Set())
     candidates.get(role)!.add(hre.ethers.utils.getAddress(account))
@@ -174,21 +163,21 @@ const readRoles = async (
 }
 
 /** The Gateway a live Treasury's peg bands are read from */
-const bandsOf = async (hre: HardhatRuntimeEnvironment, peggedToken: Contract, blockTag: BlockTag = 'latest') =>
-  hre.ethers.getContractAt(GATEWAY_ABI, await peggedToken.gateway({blockTag}))
+const bandsOf = async (hre: HardhatRuntimeEnvironment, peggedToken: PeggedTokenReader, blockTag: BlockTag = 'latest') =>
+  contractAs<PegBandReader>(await hre.ethers.getContractAt(GATEWAY_ABI, await peggedToken.gateway({blockTag})))
 
 /** `bands` holds the peg bands: the Gateway for a Treasury from before the migration, else the Treasury itself */
 const readState = async (
   hre: HardhatRuntimeEnvironment,
-  treasury: Contract,
-  bands: Contract,
+  treasury: TreasuryReader,
+  bands: PegBandReader,
   fromBlock: number,
   blockTag: BlockTag = 'latest',
 ) => {
   const tokens: TokenState[] = []
-  for (const token of (await treasury.whitelistedTokens({blockTag})) as string[]) {
+  for (const token of await treasury.whitelistedTokens({blockTag})) {
     const {vault, oracle, stalePeriod, depositActive, withdrawActive} = await treasury.tokenConfig(token, {blockTag})
-    const pegBand: BigNumber = await bands.pegBand(token, {blockTag})
+    const pegBand = await bands.pegBand(token, {blockTag})
     tokens.push({token, vault, oracle, stalePeriod, depositActive, withdrawActive, pegBand})
   }
   const [pendingAdmin, adminSchedule] = await treasury.pendingDefaultAdmin({blockTag})
@@ -219,13 +208,13 @@ const readState = async (
  */
 const readVaultGate = async (
   hre: HardhatRuntimeEnvironment,
-  vault: Contract,
+  vault: YieldVaultReader,
   account: string,
   blockTag: BlockTag = 'latest',
 ) => {
   let failure: unknown
   try {
-    return {gated: true, whitelisted: (await vault.isWhitelisted(account, {blockTag})) as boolean}
+    return {gated: true, whitelisted: await vault.isWhitelisted(account, {blockTag})}
   } catch (error) {
     failure = error
   }
@@ -241,8 +230,7 @@ const readVaultGate = async (
   return {gated: false, whitelisted: false}
 }
 
-const symbolOf = async (hre: HardhatRuntimeEnvironment, token: string) =>
-  (await hre.ethers.getContractAt(ERC20_ABI, token)).symbol() as Promise<string>
+const symbolOf = async (hre: HardhatRuntimeEnvironment, token: string) => (await erc20At(hre, token)).symbol()
 
 /** Each distinct yield vault of the live collateral, once even if two tokens shared one. */
 const vaultsOf = (state: TreasuryState) => {
@@ -263,7 +251,7 @@ const assertSafeCanSign = async (
     peggedToken,
     oldTreasury,
     oldState,
-  }: {safe: string; peggedToken: Contract; oldTreasury: Contract; oldState: TreasuryState},
+  }: {safe: string; peggedToken: PeggedTokenReader; oldTreasury: TreasuryReader; oldState: TreasuryState},
 ) => {
   for (const [name, account] of [
     ['live Treasury admin', oldState.admin],
@@ -274,11 +262,11 @@ const assertSafeCanSign = async (
   }
   assertNoAdminChangePending(oldState)
   for (const {vault: vaultAddress} of vaultsOf(oldState)) {
-    const vault = await hre.ethers.getContractAt(YIELD_VAULT_ABI, vaultAddress)
+    const vault = await vaultAt(hre, vaultAddress)
     const {gated} = await readVaultGate(hre, vault, oldTreasury.address)
     if (!gated) continue
     // The vault's whitelist is maintainer-gated, and its owner passes that gate too
-    const maintainers: string[] = await vault.maintainers()
+    const maintainers = await vault.maintainers()
     if (!sameAddress(await vault.owner(), safe) && !maintainers.some((m) => sameAddress(m, safe))) {
       throw Error(
         `The Safe is neither owner nor maintainer of yield vault ${vaultAddress}, so it cannot move the whitelist`,
@@ -331,22 +319,22 @@ const buildMirrorBatch = async (
     newState,
   }: {
     safe: string
-    peggedToken: Contract
+    peggedToken: PeggedTokenReader
     peggedTokenAlias: string
-    oldTreasury: Contract
-    newTreasury: Contract
+    oldTreasury: TreasuryReader
+    newTreasury: TreasuryReader
     oldState: TreasuryState
     newState: TreasuryState
   },
 ): Promise<SafeCall[]> => {
   const calls: SafeCall[] = []
-  const call = (target: Contract, method: string, args: unknown[], description: string) =>
+  const call = (target: BaseContract, method: string, args: unknown[], description: string) =>
     calls.push({to: target.address, data: target.interface.encodeFunctionData(method, args), description})
   const target = `Treasury ${short(newTreasury.address)}`
 
   // 1. The yield vaults take deposits and withdrawals from whitelisted callers only
   for (const {token, vault: vaultAddress} of vaultsOf(oldState)) {
-    const vault = await hre.ethers.getContractAt(YIELD_VAULT_ABI, vaultAddress)
+    const vault = await vaultAt(hre, vaultAddress)
     const {gated, whitelisted} = await readVaultGate(hre, vault, newTreasury.address)
     if (!gated || whitelisted) continue
     call(
@@ -483,7 +471,7 @@ const buildMirrorBatch = async (
 
   // 7. The emptied Treasury loses its vault access. Shares move by plain transfer, so migrate did not need it
   for (const {token, vault: vaultAddress} of vaultsOf(oldState)) {
-    const vault = await hre.ethers.getContractAt(YIELD_VAULT_ABI, vaultAddress)
+    const vault = await vaultAt(hre, vaultAddress)
     const {gated, whitelisted} = await readVaultGate(hre, vault, oldTreasury.address)
     if (!gated || !whitelisted) continue
     call(
@@ -514,9 +502,9 @@ const verifyMigrated = async (
     oldFromBlock,
     newFromBlock,
   }: {
-    peggedToken: Contract
-    oldTreasury: Contract
-    newTreasury: Contract
+    peggedToken: PeggedTokenReader
+    oldTreasury: TreasuryReader
+    newTreasury: TreasuryReader
     oldFromBlock: number
     newFromBlock: number
   },
@@ -536,7 +524,7 @@ const verifyMigrated = async (
   const oldState = await readState(hre, oldTreasury, await bandsOf(hre, peggedToken, blockTag), oldFromBlock, blockTag)
   const newState = await readState(hre, newTreasury, newTreasury, newFromBlock, blockTag)
 
-  const pointsAt: string = await peggedToken.treasury({blockTag})
+  const pointsAt = await peggedToken.treasury({blockTag})
   if (!sameAddress(pointsAt, newTreasury.address)) problems.push(`the PeggedToken pointed at ${pointsAt}`)
 
   const tokensOf = (s: TreasuryState) => s.tokens.map((t) => t.token.toLowerCase()).join(',')
@@ -564,7 +552,7 @@ const verifyMigrated = async (
       problems.push(`the old Treasury still held ${strandedShares.toString()} shares of ${o.vault}`)
   }
   for (const {vault: vaultAddress} of vaultsOf(oldState)) {
-    const vault = await hre.ethers.getContractAt(YIELD_VAULT_ABI, vaultAddress)
+    const vault = await vaultAt(hre, vaultAddress)
     const gate = await readVaultGate(hre, vault, newTreasury.address, blockTag)
     if (gate.gated && !gate.whitelisted) problems.push(`yield vault ${vaultAddress} did not whitelist the new Treasury`)
     // Read at the latest block: the removal is the batch's last call, and only the current state matters
@@ -606,8 +594,8 @@ const strandedAfter = async (
   holder: string,
   migrated: ethers.providers.Log,
 ): Promise<BigNumber> => {
-  const erc20 = await hre.ethers.getContractAt(ERC20_ABI, token)
-  const balance: BigNumber = await erc20.balanceOf(holder, {blockTag: migrated.blockNumber})
+  const erc20 = await erc20At(hre, token)
+  const balance = await erc20.balanceOf(holder, {blockTag: migrated.blockNumber})
   const logs = await hre.ethers.provider.getLogs({
     address: token,
     topics: [erc20.interface.getEventTopic('Transfer'), null, ethers.utils.hexZeroPad(holder, 32)],
@@ -616,7 +604,7 @@ const strandedAfter = async (
   })
   return logs
     .filter((l) => l.logIndex > migrated.logIndex)
-    .reduce((left, l) => left.sub(erc20.interface.parseLog(l).args.value), balance)
+    .reduce((left, l) => left.sub(transferValue(erc20, l)), balance)
 }
 
 const listCalls = (calls: SafeCall[]) =>
@@ -630,9 +618,8 @@ export const isTreasuryMigrationPending = async (
   hre: HardhatRuntimeEnvironment,
   {peggedTokenAlias, treasuryAlias}: MigrateTreasuryProps,
 ): Promise<boolean> => {
-  const {get, read} = hre.deployments
-  const {address: treasury} = await get(treasuryAlias)
-  const current: string = await read(peggedTokenAlias, 'treasury')
+  const {address: treasury} = await hre.deployments.get(treasuryAlias)
+  const current = await readAs<string>(hre, peggedTokenAlias, 'treasury')
   return !sameAddress(current, ZERO_ADDRESS) && !sameAddress(current, treasury)
 }
 
@@ -641,7 +628,7 @@ export const isTreasuryMigrationPending = async (
  * peg band, which a Treasury from before the migration does not have, so the Gateway upgrades only after it.
  */
 export const isTreasuryMigrated = async (hre: HardhatRuntimeEnvironment, peggedTokenAlias: string) => {
-  const treasury: string = await hre.deployments.read(peggedTokenAlias, 'treasury')
+  const treasury = await readAs<string>(hre, peggedTokenAlias, 'treasury')
   if (sameAddress(treasury, ZERO_ADDRESS)) return true
   return !sameAddress(await getImplementation(hre.ethers.provider, treasury), ZERO_ADDRESS)
 }
@@ -665,9 +652,9 @@ const checkPendingBatch = async (
   }: {
     treasuryAlias: string
     safe: string
-    peggedToken: Contract
+    peggedToken: PeggedTokenReader
     peggedTokenAlias: string
-    oldTreasury: Contract
+    oldTreasury: TreasuryReader
     oldState: TreasuryState
     newDeployment: {address: string}
     newFromBlock: number
@@ -681,7 +668,7 @@ const checkPendingBatch = async (
       `${treasuryAlias}: no batch is recorded for the pending migration to ${newDeployment.address}: ${rebuild}`,
     )
   }
-  const newTreasury = await hre.ethers.getContractAt(TREASURY_ABI, newDeployment.address)
+  const newTreasury = await treasuryAt(hre, newDeployment.address)
   const newState = await readState(hre, newTreasury, newTreasury, newFromBlock)
   const calls = await buildMirrorBatch(hre, {
     safe,
@@ -729,8 +716,10 @@ export const migrateTreasuryIfRequested = async (
   const safe = Address.GNOSIS_SAFE_ADDRESS
 
   const peggedTokenDeployment = await get(peggedTokenAlias)
-  const peggedToken = await ethers.getContractAt(PEGGED_TOKEN_ABI, peggedTokenDeployment.address)
-  const live: string = await peggedToken.treasury()
+  const peggedToken = contractAs<PeggedTokenReader>(
+    await ethers.getContractAt(PEGGED_TOKEN_ABI, peggedTokenDeployment.address),
+  )
+  const live = await peggedToken.treasury()
   if (sameAddress(live, ZERO_ADDRESS)) return
 
   const artifact = await get(treasuryAlias)
@@ -739,7 +728,7 @@ export const migrateTreasuryIfRequested = async (
   // Where the new Treasury's events start. Its alias record carries the current implementation's receipt, which every
   // upgrade moves forward, so the proxy's own record counts
   const newFromBlock = async () => fromBlock((await getOrNull(`${treasuryAlias}_Proxy`)) ?? (await get(treasuryAlias)))
-  const oldTreasury = await ethers.getContractAt(TREASURY_ABI, live)
+  const oldTreasury = await treasuryAt(hre, live)
 
   let oldState: TreasuryState
   if (sameAddress(artifact.address, live)) {
@@ -748,7 +737,7 @@ export const migrateTreasuryIfRequested = async (
       log(chalk.blue(`${treasuryAlias}: verifying the migration from ${previous.address}`))
       await verifyMigrated(hre, {
         peggedToken,
-        oldTreasury: await ethers.getContractAt(TREASURY_ABI, previous.address),
+        oldTreasury: await treasuryAt(hre, previous.address),
         newTreasury: oldTreasury,
         oldFromBlock: fromBlock(previous),
         newFromBlock: await newFromBlock(),
@@ -800,7 +789,7 @@ export const migrateTreasuryIfRequested = async (
         oldState,
         newDeployment: artifact,
         newFromBlock: await newFromBlock(),
-        record: previous.linkedData,
+        record: migrationRecord(previous),
       })
       return
     }
@@ -809,7 +798,7 @@ export const migrateTreasuryIfRequested = async (
   }
 
   const newDeployment = await get(treasuryAlias)
-  const newTreasury = await ethers.getContractAt(TREASURY_ABI, newDeployment.address)
+  const newTreasury = await treasuryAt(hre, newDeployment.address)
   log(chalk.yellow(`${treasuryAlias}: migrating ${live} -> ${newTreasury.address}`))
 
   const newState = await readState(hre, newTreasury, newTreasury, await newFromBlock())
@@ -820,11 +809,10 @@ export const migrateTreasuryIfRequested = async (
         'change is itself delayed, so the batch cannot copy it.',
     )
   }
-  const proxyAdmin = await ethers.getContractAt(
-    ['function owner() view returns (address)'],
-    await getProxyAdmin(ethers.provider, newTreasury.address),
+  const proxyAdmin = contractAs<OwnableReader>(
+    await ethers.getContractAt(OWNABLE_ABI, await getProxyAdmin(ethers.provider, newTreasury.address)),
   )
-  const proxyAdminOwner: string = await proxyAdmin.owner()
+  const proxyAdminOwner = await proxyAdmin.owner()
   if (!sameAddress(proxyAdminOwner, oldState.admin)) {
     throw Error(`The new Treasury's ProxyAdmin is owned by ${proxyAdminOwner}, not the live admin ${oldState.admin}`)
   }

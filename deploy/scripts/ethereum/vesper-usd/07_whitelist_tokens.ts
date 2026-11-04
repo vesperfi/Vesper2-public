@@ -3,6 +3,7 @@ import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {stageSafeTx} from '@bloq/safe-ops/hardhat'
 import {isTreasuryMigrationPending} from '../../../helpers/treasury-migration'
+import {readAs} from '../../../helpers/typed'
 
 const {VesperUSD, VesperUSDTreasury, UsdcPriceFeedAdapter} = ContractAliases
 
@@ -47,10 +48,10 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
   }
 
   const {deployments} = hre
-  const {read, execute, get} = deployments
+  const {execute, get} = deployments
 
   // The Treasury's default admin: the deployer before the handoff, the Safe after it (calls from the Safe are staged)
-  const admin: string = await read(VesperUSDTreasury, 'defaultAdmin')
+  const admin = await readAs<string>(hre, VesperUSDTreasury, 'defaultAdmin')
 
   // Resolve oracles from deployed adapters (USDC -> FixedPriceFeedAdapter @ 1.0)
   const {address: usdcOracle} = await get(UsdcPriceFeedAdapter)
@@ -70,7 +71,7 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     }
 
     // Check if token is already whitelisted
-    const isWhitelisted = await read(VesperUSDTreasury, 'isWhitelistedToken', token)
+    const isWhitelisted = await readAs<boolean>(hre, VesperUSDTreasury, 'isWhitelistedToken', token)
 
     if (!isWhitelisted) {
       console.log(`Adding ${name} to Treasury whitelist...`)
