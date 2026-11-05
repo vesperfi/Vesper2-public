@@ -18,7 +18,9 @@ import {
   PeggedTokenReader,
   TREASURY_ABI,
   TreasuryReader,
+  YIELD_DISTRIBUTOR_ABI,
   YIELD_VAULT_ABI,
+  YieldDistributorReader,
   YieldVaultReader,
 } from './abis'
 import {listStagedSafeBatches, stageSafeTx, stagedFilesThisRun} from '@bloq/safe-ops/hardhat'
@@ -78,10 +80,18 @@ interface SafeCall {
 // Recorded on the `_Previous` deployment when the batch is built, so later runs can tell whether it still holds
 interface MigrationRecord {
   newTreasury: string
-  // Every call of the batch, the Gateway upgrade last
+  // Every call of the batch: the mirror, the Gateway upgrade, then the YieldManager swap when there is one
   calls: SafeCall[]
   // The implementation the batch upgrades the Gateway to
   gatewayImplementation: string
+  // The YieldManager the batch moves the live one's roles to, when its code changed
+  yieldManager?: YieldManagerSwap
+}
+
+/** The live YieldManager and the one deployed to replace it */
+interface YieldManagerSwap {
+  previous: string
+  deployed: string
 }
 
 type BlockTag = number | 'latest'
@@ -91,10 +101,19 @@ export interface TreasuryAliases {
   treasuryAlias: string
 }
 
+/** The stack's YieldManager: not upgradeable, so the migration redeploys it when its code changed */
+export interface YieldManagerSetup {
+  contractConfig: {alias: string; contract: string}
+  yieldDistributorAlias: string
+}
+
 export interface MigrateTreasuryProps extends TreasuryAliases {
-  // The stack's Gateway. Its upgrade ends the batch: the new Gateway prices through the Treasury's peg band, which
+  // The stack's Gateway. Its upgrade follows the mirror: the new Gateway prices through the Treasury's peg band, which
   // the live Treasury does not have
   gateway: GatewaySetup
+  // The stack's YieldManager. The batch ends by moving the live one's roles to a redeployed one when its code changed:
+  // it reads the Gateway, whose upgrade drops the `amoSupply()` the live one calls
+  yieldManager: YieldManagerSetup
 }
 
 const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
@@ -177,6 +196,12 @@ const readRoles = async (
   }
   return roles
 }
+
+/** The YieldDistributor a stack's YieldManager distributes to */
+const yieldDistributorAt = async (hre: HardhatRuntimeEnvironment, alias: string) =>
+  contractAs<YieldDistributorReader>(
+    await hre.ethers.getContractAt(YIELD_DISTRIBUTOR_ABI, (await hre.deployments.get(alias)).address),
+  )
 
 /** The Gateway a live Treasury's peg bands are read from */
 const bandsOf = async (hre: HardhatRuntimeEnvironment, peggedToken: PeggedTokenReader, blockTag: BlockTag = 'latest') =>
@@ -279,12 +304,20 @@ const assertSafeCanSign = async (
     peggedToken,
     oldTreasury,
     oldState,
-  }: {safe: string; peggedToken: PeggedTokenReader; oldTreasury: TreasuryReader; oldState: TreasuryState},
+    yieldDistributor,
+  }: {
+    safe: string
+    peggedToken: PeggedTokenReader
+    oldTreasury: TreasuryReader
+    oldState: TreasuryState
+    yieldDistributor: YieldDistributorReader
+  },
 ) => {
   for (const [name, account] of [
     ['live Treasury admin', oldState.admin],
     ['PeggedToken owner', await peggedToken.owner()],
     ['Gateway ProxyAdmin owner', await proxyAdminOwnerOf(hre, await peggedToken.gateway())],
+    ['YieldDistributor admin', await yieldDistributor.owner()],
   ]) {
     if (!sameAddress(account, safe))
       throw Error(`${name} is ${account}, not the Safe ${safe}: one Safe batch cannot sign it`)
@@ -352,6 +385,108 @@ const gatewayUpgradeCall = async (
       implementation,
     )})`,
   }
+}
+
+/**
+ * The YieldManager is not upgradeable, so a code change ships as a new deployment whose roles the batch takes over
+ * from the live one. Deployed only when the compiled code differs from the recorded one; the live record is kept as
+ * `<alias>_Previous` until the verification retires it. A stack without a YieldManager yet gets one from its own
+ * script after the migration.
+ */
+const deployYieldManagerIfChanged = async (
+  hre: HardhatRuntimeEnvironment,
+  {contractConfig: {alias, contract}, yieldDistributorAlias}: YieldManagerSetup,
+  peggedToken: string,
+): Promise<YieldManagerSwap | undefined> => {
+  const {deployments, getNamedAccounts} = hre
+  const {deploy, fetchIfDifferent, get, getOrNull, save} = deployments
+  const live = (await getOrNull(previousAlias(alias))) ?? (await getOrNull(alias))
+  if (!live) return undefined
+  const {deployer} = await getNamedAccounts()
+  const args = [peggedToken, (await get(yieldDistributorAlias)).address]
+  const {differences} = await fetchIfDifferent(alias, {contract, from: deployer, args})
+  if (differences) {
+    // Kept before deploying: deploying under the alias overwrites the live YieldManager's record
+    if (!(await getOrNull(previousAlias(alias)))) await save(previousAlias(alias), live)
+    await deploy(alias, {contract, from: deployer, args, log: true})
+  }
+  const deployed = (await get(alias)).address
+  return sameAddress(live.address, deployed) ? undefined : {previous: live.address, deployed}
+}
+
+/**
+ * The recorded swap must still point at the compiled YieldManager, and a code change since the build needs a swap the
+ * record does not have: either way the batch is rebuilt.
+ */
+const assertYieldManagerUnchanged = async (
+  hre: HardhatRuntimeEnvironment,
+  {contractConfig: {alias, contract}, yieldDistributorAlias}: YieldManagerSetup,
+  peggedToken: string,
+  swap: YieldManagerSwap | undefined,
+  treasuryAlias: string,
+  rebuild: string,
+) => {
+  const {fetchIfDifferent, get, getOrNull} = hre.deployments
+  const current = await getOrNull(alias)
+  if (!current) return
+  const {deployer} = await hre.getNamedAccounts()
+  const args = [peggedToken, (await get(yieldDistributorAlias)).address]
+  const {differences} = await fetchIfDifferent(alias, {contract, from: deployer, args})
+  if (differences || (swap && !sameAddress(current.address, swap.deployed))) {
+    throw Error(
+      `${treasuryAlias}: the ${contract} code changed since the migration batch was built, so the roles it moves ` +
+        `would go to stale code. Do NOT execute it; ${rebuild}.`,
+    )
+  }
+}
+
+/**
+ * Moves the live YieldManager's roles to the redeployed one: every Treasury role it holds live (UMM_ROLE) on the new
+ * Treasury, and DISTRIBUTOR_ROLE on the YieldDistributor. Last in the batch, after the Gateway upgrade.
+ */
+const yieldManagerSwapCalls = async ({
+  newTreasury,
+  oldState,
+  yieldDistributor,
+  swap,
+}: {
+  newTreasury: TreasuryReader
+  oldState: TreasuryState
+  yieldDistributor: YieldDistributorReader
+  swap: YieldManagerSwap
+}): Promise<SafeCall[]> => {
+  const calls: SafeCall[] = []
+  const call = (target: BaseContract, method: string, args: unknown[], description: string) =>
+    calls.push({to: target.address, data: target.interface.encodeFunctionData(method, args), description})
+  const from = `YieldManager ${short(swap.previous)}`
+  const to = `YieldManager ${short(swap.deployed)}`
+
+  const treasuryTarget = `Treasury ${short(newTreasury.address)}`
+  for (const [role, holders] of oldState.roles) {
+    if (!holders.some((h) => sameAddress(h, swap.previous))) continue
+    call(newTreasury, 'grantRole', [role, swap.deployed], `${treasuryTarget}.grantRole(${roleName(role)}, ${to})`)
+    call(newTreasury, 'revokeRole', [role, swap.previous], `${treasuryTarget}.revokeRole(${roleName(role)}, ${from})`)
+  }
+
+  const distributorRole = await yieldDistributor.DISTRIBUTOR_ROLE()
+  const distributorTarget = `YieldDistributor ${short(yieldDistributor.address)}`
+  if (!(await yieldDistributor.hasRole(distributorRole, swap.deployed))) {
+    call(
+      yieldDistributor,
+      'grantRole',
+      [distributorRole, swap.deployed],
+      `${distributorTarget}.grantRole(DISTRIBUTOR_ROLE, ${to})`,
+    )
+  }
+  if (await yieldDistributor.hasRole(distributorRole, swap.previous)) {
+    call(
+      yieldDistributor,
+      'revokeRole',
+      [distributorRole, swap.previous],
+      `${distributorTarget}.revokeRole(DISTRIBUTOR_ROLE, ${from})`,
+    )
+  }
+  return calls
 }
 
 /**
@@ -560,8 +695,8 @@ const buildMirrorBatch = async (
 /**
  * The new Treasury must have been an exact copy of the old one, and must have taken all its collateral, when the
  * migration executed. All of it is read at that block, so the result does not change with later config changes or
- * with dust anyone can send to the emptied Treasury. The old Treasury's removal from the vaults and the Gateway
- * implementation follow `migrate` in the batch, so they are read now.
+ * with dust anyone can send to the emptied Treasury. The old Treasury's removal from the vaults, the Gateway
+ * implementation and the YieldDistributor's roles follow `migrate` in the batch, so they are read now.
  * A change made later in that same block shows up as a difference; docs/TREASURY_MIGRATION.md has the recovery.
  */
 const verifyMigrated = async (
@@ -573,6 +708,8 @@ const verifyMigrated = async (
     oldFromBlock,
     newFromBlock,
     gatewayImplementation,
+    yieldDistributor,
+    yieldManager,
   }: {
     peggedToken: PeggedTokenReader
     oldTreasury: TreasuryReader
@@ -581,6 +718,9 @@ const verifyMigrated = async (
     newFromBlock: number
     // From the batch record; a record from before the upgrade joined the batch has none
     gatewayImplementation?: string
+    yieldDistributor: YieldDistributorReader
+    // From the batch record: the roles moved from `previous` to `deployed` right after the mirror
+    yieldManager?: YieldManagerSwap
   },
 ) => {
   const topics = [treasuryInterface.getEventTopic('Migrated'), ethers.utils.hexZeroPad(newTreasury.address, 32)]
@@ -660,10 +800,34 @@ const verifyMigrated = async (
     problems.push(`admin delay: ${oldState.adminDelay} vs ${newState.adminDelay}`)
   }
   if (oldState.pendingAdminChange) problems.push(`the old Treasury had a pending ${oldState.pendingAdminChange}`)
+  // The YieldManagers are left out of the copy: their role moves follow `migrate` in the batch, so they are read below
+  const mirrored = (holders: string[]) =>
+    yieldManager
+      ? holders.filter((h) => !sameAddress(h, yieldManager.previous) && !sameAddress(h, yieldManager.deployed))
+      : holders
   for (const role of new Set([...oldState.roles.keys(), ...newState.roles.keys()])) {
-    const a = (oldState.roles.get(role) ?? []).join(',')
-    const b = (newState.roles.get(role) ?? []).join(',')
+    const a = mirrored(oldState.roles.get(role) ?? []).join(',')
+    const b = mirrored(newState.roles.get(role) ?? []).join(',')
     if (a !== b) problems.push(`${roleName(role)} holders: [${a}] vs [${b}]`)
+  }
+  if (yieldManager) {
+    const {previous, deployed} = yieldManager
+    for (const [role, holders] of oldState.roles) {
+      if (!holders.some((h) => sameAddress(h, previous))) continue
+      if (!(await newTreasury.hasRole(role, deployed))) {
+        problems.push(`the new YieldManager ${deployed} does not hold ${roleName(role)}`)
+      }
+      if (await newTreasury.hasRole(role, previous)) {
+        problems.push(`the old YieldManager ${previous} still holds ${roleName(role)}`)
+      }
+    }
+    const distributorRole = await yieldDistributor.DISTRIBUTOR_ROLE()
+    if (!(await yieldDistributor.hasRole(distributorRole, deployed))) {
+      problems.push(`the new YieldManager ${deployed} does not hold DISTRIBUTOR_ROLE`)
+    }
+    if (await yieldDistributor.hasRole(distributorRole, previous)) {
+      problems.push(`the old YieldManager ${previous} still holds DISTRIBUTOR_ROLE`)
+    }
   }
 
   if (problems.length > 0) {
@@ -716,8 +880,9 @@ export const isTreasuryMigrationPending = async (
 
 /**
  * The recorded batch must still be what live state calls for: anything changed on either Treasury since the build,
- * such as a revoked role or a paused token, would be undone by executing it. The Gateway upgrade it ends with must
- * still be the compiled Gateway: a code change since the build leaves the queued upgrade pointing at stale code.
+ * such as a revoked role or a paused token, would be undone by executing it. The Gateway it upgrades to and the
+ * YieldManager it hands the roles to must still be the compiled ones: a code change since the build leaves the batch
+ * pointing at stale code.
  */
 const checkPendingBatch = async (
   hre: HardhatRuntimeEnvironment,
@@ -732,6 +897,8 @@ const checkPendingBatch = async (
     newFromBlock,
     record,
     gateway,
+    yieldManager,
+    yieldDistributor,
   }: {
     treasuryAlias: string
     safe: string
@@ -743,6 +910,8 @@ const checkPendingBatch = async (
     newFromBlock: number
     record?: MigrationRecord
     gateway: GatewaySetup
+    yieldManager: YieldManagerSetup
+    yieldDistributor: YieldDistributorReader
   },
 ) => {
   const rebuild = `set ${MIGRATE_TREASURY_ENV}=true to rebuild the batch, and replace the Safe proposal with it`
@@ -778,6 +947,10 @@ const checkPendingBatch = async (
   }
   const upgrade = await gatewayUpgradeCall(hre, peggedToken, gateway, record.gatewayImplementation)
   if (upgrade) calls.push(upgrade)
+  await assertYieldManagerUnchanged(hre, yieldManager, peggedToken.address, record.yieldManager, treasuryAlias, rebuild)
+  if (record.yieldManager) {
+    calls.push(...(await yieldManagerSwapCalls({newTreasury, oldState, yieldDistributor, swap: record.yieldManager})))
+  }
   const key = ({to, data}: SafeCall) => `${to.toLowerCase()}:${data}`
   if (calls.map(key).join() !== record.calls.map(key).join()) {
     throw Error(
@@ -798,8 +971,9 @@ const checkPendingBatch = async (
  *
  * With MIGRATE_TREASURY=true and a live Treasury that is not behind a proxy, the deployer deploys a Treasury proxy
  * whose ProxyAdmin the live admin owns, and the Safe batch gets every call that copies the live config and roles onto
- * it, then `updateTreasury`, `migrate`, the old Treasury's removal from the yield vaults and the Gateway upgrade. The
- * batch must execute as one Safe transaction. A Treasury behind a proxy changes code through an upgrade instead.
+ * it, then `updateTreasury`, `migrate`, the old Treasury's removal from the yield vaults, the Gateway upgrade and,
+ * when the YieldManager code changed, the move of the live YieldManager's roles to a redeployed one. The batch must
+ * execute as one Safe transaction. A Treasury behind a proxy changes code through an upgrade instead.
  *
  * While the batch is pending, a run without the flag rebuilds it from live state and fails if it no longer matches
  * the recorded one, so a change made after the build (a revoked role, a pause) cannot be undone by executing it. The
@@ -807,7 +981,7 @@ const checkPendingBatch = async (
  */
 export const migrateTreasuryIfRequested = async (
   hre: HardhatRuntimeEnvironment,
-  {peggedTokenAlias, treasuryAlias, gateway}: MigrateTreasuryProps,
+  {peggedTokenAlias, treasuryAlias, gateway, yieldManager}: MigrateTreasuryProps,
 ): Promise<void> => {
   const {deployments, ethers} = hre
   const {get, getOrNull, save} = deployments
@@ -828,6 +1002,7 @@ export const migrateTreasuryIfRequested = async (
   // upgrade moves forward, so the proxy's own record counts
   const newFromBlock = async () => fromBlock((await getOrNull(`${treasuryAlias}_Proxy`)) ?? (await get(treasuryAlias)))
   const oldTreasury = await treasuryAt(hre, live)
+  const yieldDistributor = await yieldDistributorAt(hre, yieldManager.yieldDistributorAlias)
 
   let oldState: TreasuryState
   if (sameAddress(artifact.address, live)) {
@@ -841,9 +1016,16 @@ export const migrateTreasuryIfRequested = async (
         oldFromBlock: fromBlock(previous),
         newFromBlock: await newFromBlock(),
         gatewayImplementation: migrationRecord(previous)?.gatewayImplementation,
+        yieldDistributor,
+        yieldManager: migrationRecord(previous)?.yieldManager,
       })
       await deployments.delete(previousAlias(treasuryAlias))
       log(chalk.green(`  retired ${previousAlias(treasuryAlias)}, git history keeps its record`))
+      const previousYieldManager = previousAlias(yieldManager.contractConfig.alias)
+      if (await getOrNull(previousYieldManager)) {
+        await deployments.delete(previousYieldManager)
+        log(chalk.green(`  retired ${previousYieldManager}, git history keeps its record`))
+      }
       return
     }
     if (!requested) return
@@ -862,7 +1044,7 @@ export const migrateTreasuryIfRequested = async (
     }
 
     oldState = await readState(hre, oldTreasury, await bandsOf(hre, peggedToken), fromBlock(artifact))
-    await assertSafeCanSign(hre, {safe, peggedToken, oldTreasury, oldState})
+    await assertSafeCanSign(hre, {safe, peggedToken, oldTreasury, oldState, yieldDistributor})
     await assertGatewayUpgradeSafe(hre, peggedToken, gateway)
     await assertNothingQueuedFor(hre, [live])
 
@@ -892,10 +1074,12 @@ export const migrateTreasuryIfRequested = async (
         newFromBlock: await newFromBlock(),
         record: migrationRecord(previous),
         gateway,
+        yieldManager,
+        yieldDistributor,
       })
       return
     }
-    await assertSafeCanSign(hre, {safe, peggedToken, oldTreasury, oldState})
+    await assertSafeCanSign(hre, {safe, peggedToken, oldTreasury, oldState, yieldDistributor})
     await assertGatewayUpgradeSafe(hre, peggedToken, gateway)
     await assertNothingQueuedFor(hre, [live, artifact.address])
   }
@@ -917,6 +1101,9 @@ export const migrateTreasuryIfRequested = async (
     throw Error(`The new Treasury's ProxyAdmin is owned by ${proxyAdminOwner}, not the live admin ${oldState.admin}`)
   }
 
+  // Deployed before anything is staged: a redeploy that fails leaves nothing for the Safe
+  const swap = await deployYieldManagerIfChanged(hre, yieldManager, peggedTokenDeployment.address)
+
   const calls = await buildMirrorBatch(hre, {
     safe,
     peggedToken,
@@ -936,9 +1123,17 @@ export const migrateTreasuryIfRequested = async (
   const gatewayImplementation = (await get(`${gateway.contractConfig.contract}_Implementation`)).address
   const upgrade = await gatewayUpgradeCall(hre, peggedToken, gateway, gatewayImplementation)
   if (upgrade) calls.push(upgrade)
+  // Then the YieldManager swap, so the roles land on the new one in the same transaction as the Gateway upgrade
+  if (swap) {
+    const swapCalls = await yieldManagerSwapCalls({newTreasury, oldState, yieldDistributor, swap})
+    for (const {to, data} of swapCalls) {
+      await stageSafeTx(hre, {from: safe, to, data}, {allowDuplicate: true})
+    }
+    calls.push(...swapCalls)
+  }
 
-  // Recorded whole, upgrade included, so the pending check and the verification cover every call
-  const record: MigrationRecord = {newTreasury: newTreasury.address, calls, gatewayImplementation}
+  // Recorded whole, upgrade and swap included, so the pending check and the verification cover every call
+  const record: MigrationRecord = {newTreasury: newTreasury.address, calls, gatewayImplementation, yieldManager: swap}
   await save(previousAlias(treasuryAlias), {...(await get(previousAlias(treasuryAlias))), linkedData: record})
 
   log(chalk.yellow(`  Safe batch for ${treasuryAlias}, ${calls.length} calls, to execute as ONE transaction:`))
@@ -950,4 +1145,6 @@ export const migrateTreasuryIfRequested = async (
       ),
     )
   }
+  if (!swap)
+    log(chalk.yellow(`  ${yieldManager.contractConfig.alias} code is unchanged, its roles are copied as they are`))
 }

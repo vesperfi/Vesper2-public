@@ -29,12 +29,14 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    ```
 
    Before deploying anything, the script checks that the Safe is the live Treasury's admin, the token's owner, the
-   owner of the Gateway's ProxyAdmin and the owner or a maintainer of every gated yield vault, that no admin transfer
-   or delay change is pending on the live Treasury, that the compiled Gateway's storage layout is compatible with the
-   live one, and that this run has not already staged a call to the live Treasury (it would run before the copy and
-   not be in it). The deployer then deploys a Treasury proxy initialized with the live Treasury's admin, whose
-   ProxyAdmin that admin owns; `initialize` grants no other role, so nothing can change the new Treasury before the
-   batch. The live Treasury's record is kept as `<alias>_Previous`.
+   owner of the Gateway's ProxyAdmin, the YieldDistributor's admin and the owner or a maintainer of every gated yield
+   vault, that no admin transfer or delay change is pending on the live Treasury, that the compiled Gateway's storage
+   layout is compatible with the live one, and that this run has not already staged a call to the live Treasury (it
+   would run before the copy and not be in it). The deployer then deploys a Treasury proxy initialized with the live
+   Treasury's admin, whose ProxyAdmin that admin owns; `initialize` grants no other role, so nothing can change the new
+   Treasury before the batch. The live Treasury's record is kept as `<alias>_Previous`. When the compiled YieldManager
+   differs from the live one, the deployer deploys that too (it is not upgradeable), keeping the live record as
+   `<alias>YieldManager_Previous`.
 
    Everything else is a Safe call, read from the live Treasury and printed as a numbered list:
    - whitelist the new Treasury on each yield vault
@@ -50,6 +52,9 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
      need it)
    - upgrade the Gateway to this repo's implementation, which the deployer deploys last: the new Gateway prices
      through the Treasury's peg band, so it goes live together with the Treasury that has one
+   - when the YieldManager was redeployed, move the live one's roles to it: its Treasury roles (`UMM_ROLE`) on the new
+     Treasury and `DISTRIBUTOR_ROLE` on the YieldDistributor. The live YieldManager reads `amoSupply()` from the
+     Gateway, which the upgraded Gateway no longer serves
 
    The calls are staged with `@bloq/safe-ops` exactly as built (never trimmed against pending proposals) and
    proposed by `99_multisig_txs`, as in [UPGRADES.md](UPGRADES.md). The batch is also recorded on `<alias>_Previous`.
@@ -80,8 +85,8 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    before the batch executes: the proxy holds no collateral yet, and the batch's `addToWhitelist` runs the new code.
    After the migration, a new `TokenConfig` field reads 0 for every token already whitelisted (a `depositCap` of 0
    blocks every deposit), so an upgrade that adds one must queue its setter calls in the same Safe batch. The check
-   also fails if the Gateway code changed since the build: the staged upgrade points at the implementation deployed
-   then, so the batch is rebuilt.
+   also fails if the Gateway or YieldManager code changed since the build: the staged upgrade and role moves point at
+   the contracts deployed then, so the batch is rebuilt.
 
 4. **Right after the Safe executes**, re-run the deploy without the flag. The migration script finds the block
    `migrate` executed in and compares both Treasuries at that block: collateral list and order, configs, flags,
@@ -89,11 +94,13 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
    at the block before since the batch upgraded the Gateway. It checks that the old Treasury held no collateral or
    vault shares right after `migrate` (transfers sent to it later in the block do not count) and that each vault
    whitelisted the new Treasury, then, read now since they follow `migrate` in the batch, that the vaults no longer
-   whitelist the old one and that the Gateway runs the implementation the batch carried. It fails listing every
-   difference. On success it deletes `<alias>_Previous`. Then:
-   - commit the artifacts (git keeps the deleted `_Previous` record)
+   whitelist the old one, that the Gateway runs the implementation the batch carried and, when the batch moved the
+   YieldManager's roles, that the new YieldManager holds them (the role copy is compared with that move applied) and
+   the old one does not. It fails listing every difference. On success it deletes `<alias>_Previous` and
+   `<alias>YieldManager_Previous`. Then:
+   - commit the artifacts (git keeps the deleted `_Previous` records)
    - update the Treasury addresses (now proxies) in `test/helpers/Address.ethereum.sol`
-   - repoint keeper bots and monitoring at the new Treasury
+   - repoint keeper bots and monitoring at the new Treasury, and at the new YieldManager when it was redeployed
    - set the deposit caps in a Safe batch of `Treasury.updateDepositCap(token, cap)` per token: the migration copies
      live state, so every token starts uncapped with net deposits at 0, and the migrated collateral is not counted
    - cut a release (major bump)
@@ -106,8 +113,9 @@ LiveForkTest`: they use the Treasury each token points at, so they exercise the 
 
 5. **To abandon a pending migration** (never executed), copy `<alias>_Previous.json` back over `<alias>.json`,
    remove its `linkedData` field, and delete `<alias>_Previous.json`, `<alias>_Proxy.json` and
-   `<alias>_ProxyAdmin.json`. Then reject the Safe proposal. The abandoned Treasury holds nothing and no roles but the
-   Safe's admin, so it can stay.
+   `<alias>_ProxyAdmin.json`. Do the same with `<alias>YieldManager_Previous.json` over `<alias>YieldManager.json` if
+   the run redeployed the YieldManager. Then reject the Safe proposal. The abandoned Treasury holds nothing and no
+   roles but the Safe's admin, and the abandoned YieldManager holds no roles at all, so both can stay.
 
-The YieldManager is not redeployed: it reads the Treasury from the token on every call, and its `UMM_ROLE` is copied
-with the other role holders.
+The YieldManager reads the Treasury from the token on every call, so it is redeployed only when its compiled code
+differs from the live one; otherwise its `UMM_ROLE` is copied with the other role holders.

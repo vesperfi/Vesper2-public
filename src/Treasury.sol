@@ -16,7 +16,6 @@ import {IAggregatorV3} from "./interfaces/chainlink/IAggregatorV3.sol";
 import {ISwapper} from "./interfaces/bloq/ISwapper.sol";
 import {IPeggedToken} from "./interfaces/IPeggedToken.sol";
 import {ISanctionsList} from "./interfaces/ISanctionsList.sol";
-import {IGateway} from "./interfaces/IGateway.sol";
 
 /// @title PeggedToken Treasury
 contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRulesUpgradeable {
@@ -666,13 +665,8 @@ contract Treasury is ReentrancyGuardTransient, AccessControlDefaultAdminRulesUpg
     function _excessTokens(address token_) private view returns (uint256 excess) {
         TreasuryStorage storage $ = _getTreasuryStorage();
         IPeggedToken _peggedToken = $.peggedToken;
-        // Excess = reserve - (supply - amoSupply)
-        uint256 _totalSupply = _peggedToken.totalSupply();
-        // Get AMO supply from Gateway
-        uint256 _amoSupply = IGateway(_peggedToken.gateway()).amoSupply();
-
-        // Invariant: amoSupply <= totalSupply always holds
-        uint256 _backedSupply = _totalSupply - _amoSupply;
+        // Every pegged token is minted against collateral, so the whole supply is backed
+        uint256 _backedSupply = _peggedToken.totalSupply();
         uint256 _reserve = reserve();
         if (_reserve <= _backedSupply) return 0;
 

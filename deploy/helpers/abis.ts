@@ -120,6 +120,21 @@ export interface Erc20Reader extends BaseContract {
   balanceOf(account: string, overrides?: CallOverrides): Promise<BigNumber>
 }
 
+// The YieldDistributor hands DISTRIBUTOR_ROLE to the YieldManager; the migration batch moves it to a redeployed one
+export const YIELD_DISTRIBUTOR_ABI = [
+  'function owner() view returns (address)',
+  'function hasRole(bytes32 role, address account) view returns (bool)',
+  'function DISTRIBUTOR_ROLE() view returns (bytes32)',
+  'function grantRole(bytes32 role, address account)',
+  'function revokeRole(bytes32 role, address account)',
+]
+
+export interface YieldDistributorReader extends BaseContract {
+  owner(overrides?: CallOverrides): Promise<string>
+  hasRole(role: string, account: string, overrides?: CallOverrides): Promise<boolean>
+  DISTRIBUTOR_ROLE(overrides?: CallOverrides): Promise<string>
+}
+
 export const OWNABLE_ABI = ['function owner() view returns (address)']
 
 export interface OwnableReader extends BaseContract {

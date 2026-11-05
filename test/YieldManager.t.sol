@@ -89,9 +89,7 @@ contract YieldManagerTest is Test {
     }
 
     function assertBackingInvariant() internal view {
-        assertGe(
-            treasury.reserve(), peggedToken.totalSupply() - gateway.amoSupply(), "reserve must cover backed supply"
-        );
+        assertGe(treasury.reserve(), peggedToken.totalSupply(), "reserve must cover the supply");
     }
 
     // --- constructor ---

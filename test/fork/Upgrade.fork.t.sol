@@ -13,6 +13,9 @@ import {StakingVault} from "src/StakingVault.sol";
 import {SanctionsList} from "src/SanctionsList.sol";
 import {Treasury} from "src/Treasury.sol";
 import {YieldDistributor} from "src/YieldDistributor.sol";
+import {YieldManager} from "src/YieldManager.sol";
+import {IPeggedToken} from "src/interfaces/IPeggedToken.sol";
+import {IYieldDistributor} from "src/interfaces/IYieldDistributor.sol";
 import {deployTreasury} from "test/helpers/Deploy.sol";
 import {
     VESPER_GOVERNOR,
@@ -335,7 +338,6 @@ contract UpgradeStateForkTest is VesperForkBase {
         _add(p_, _g, abi.encodeCall(Gateway.owner, ()), "gateway.owner");
         _add(p_, _g, abi.encodeCall(Gateway.treasury, ()), "gateway.treasury");
         _add(p_, _g, abi.encodeCall(Gateway.mintLimit, ()), "gateway.mintLimit");
-        _add(p_, _g, abi.encodeCall(Gateway.amoSupply, ()), "gateway.amoSupply");
         _add(p_, _g, abi.encodeCall(Gateway.maxMint, ()), "gateway.maxMint");
         _add(p_, _g, abi.encodeCall(Gateway.withdrawalDelay, ()), "gateway.withdrawalDelay");
         _add(p_, _g, abi.encodeCall(Gateway.withdrawalDelayEnabled, ()), "gateway.withdrawalDelayEnabled");
@@ -886,6 +888,47 @@ contract UpgradedForkTest is VesperFlowsForkTest {
     function setUp() public override {
         super.setUp();
         _upgradeAll();
+    }
+
+    function test_usd_redeployedYieldManagerHarvests() public {
+        _redeployedYieldManagerHarvests(usd, VESPER_USD_YIELD_MANAGER);
+    }
+
+    function test_eth_redeployedYieldManagerHarvests() public {
+        _redeployedYieldManagerHarvests(eth, VESPER_ETH_YIELD_MANAGER);
+    }
+
+    /// @dev The upgraded Gateway no longer serves the `amoSupply()` the live YieldManager reads, so the migration batch
+    /// ends by moving its roles to a redeployed one. Replays those moves and runs the real harvest through it.
+    function _redeployedYieldManagerHarvests(Stack memory s_, address live_) private {
+        _extendOracleStalePeriods(s_);
+
+        vm.expectRevert();
+        YieldManager(live_).harvestable();
+
+        YieldManager _new =
+            new YieldManager(IPeggedToken(address(s_.token)), IYieldDistributor(address(s_.distributor)));
+        bytes32 _umm = s_.treasury.UMM_ROLE();
+        bytes32 _distributorRole = s_.distributor.DISTRIBUTOR_ROLE();
+        assertTrue(s_.treasury.hasRole(_umm, live_), "the mirror copied the live UMM_ROLE");
+        vm.startPrank(s_.treasury.defaultAdmin());
+        s_.treasury.grantRole(_umm, address(_new));
+        s_.treasury.revokeRole(_umm, live_);
+        s_.distributor.grantRole(_distributorRole, address(_new));
+        s_.distributor.revokeRole(_distributorRole, live_);
+        vm.stopPrank();
+
+        uint256 _harvestable = _new.harvestable();
+        assertGt(_harvestable, 0, "no yield to harvest");
+        uint256 _supplyBefore = s_.token.totalSupply();
+
+        address _collateral = _activeTokens(s_)[0];
+        vm.prank(DEPLOYER);
+        uint256 _distributed = _new.harvestAndDistribute(_collateral, 0);
+
+        assertApproxEqAbs(_distributed, _harvestable, 1e12, "distributed should be the harvestable excess");
+        assertEq(s_.token.totalSupply(), _supplyBefore + _distributed, "only the harvest mints");
+        assertGe(s_.treasury.reserve() + 1e12, s_.token.totalSupply(), "reserve must cover the supply");
     }
 
     function test_sanctionsList_wired() public view {
