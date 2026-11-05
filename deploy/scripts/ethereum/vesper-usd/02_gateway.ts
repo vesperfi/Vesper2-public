@@ -1,7 +1,5 @@
-import {DeployFunction} from 'hardhat-deploy/types'
-import {HardhatRuntimeEnvironment} from 'hardhat/types'
-import {deployUpgradable, UpgradableContracts, ContractAliases} from '../../../helpers'
-import {isTreasuryMigrated} from '../../../helpers/treasury-migration'
+import {UpgradableContracts, ContractAliases} from '../../../helpers'
+import {GatewaySetup, gatewayDeployScript} from '../../../helpers/gateway'
 import {VesperUSDGatewayConfig} from '../../../config'
 
 const {VesperUSD, VesperUSDGateway} = ContractAliases
@@ -26,32 +24,16 @@ const {VesperUSD, VesperUSDGateway} = ContractAliases
  * After deployment:
  * 1. Call PeggedToken.updateGateway(gateway) - IMPORTANT: Must be done after Treasury is set
  * 2. Configure instant redeem whitelist if needed
+ *
+ * The upgrade of a live Gateway rides in the Treasury migration batch, see deploy/helpers/gateway.ts.
  */
-const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
-  const {deployments} = hre
-  const {get} = deployments
-
-  // Get the deployed PeggedToken address
-  const {address: vesperUSDAddress} = await get(VesperUSD)
-
-  // The Gateway prices through the Treasury's peg band, which a Treasury from before the migration does not have
-  if (!(await isTreasuryMigrated(hre, VesperUSD))) {
-    console.log(
-      `${VesperUSDGateway}: the live Treasury predates the migration, leaving the Gateway upgrade until it has run`,
-    )
-    return
-  }
-
-  await deployUpgradable({
-    hre,
-    contractConfig: UpgradableContracts.VesperUSDGateway,
-    initializeArgs: [
-      vesperUSDAddress, // peggedToken_
-      VesperUSDGatewayConfig.mintLimit, // mintLimit_
-      VesperUSDGatewayConfig.withdrawalDelay, // initialWithdrawalDelay_
-    ],
-  })
+export const gatewaySetup: GatewaySetup = {
+  peggedTokenAlias: VesperUSD,
+  contractConfig: UpgradableContracts.VesperUSDGateway,
+  config: VesperUSDGatewayConfig,
 }
+
+const func = gatewayDeployScript(gatewaySetup)
 
 func.tags = [VesperUSDGateway]
 func.dependencies = [VesperUSD]

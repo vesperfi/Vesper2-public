@@ -2,6 +2,7 @@ import {DeployFunction} from 'hardhat-deploy/types'
 import {HardhatRuntimeEnvironment} from 'hardhat/types'
 import {ContractAliases} from '../../../helpers'
 import {migrateTreasuryIfRequested} from '../../../helpers/treasury-migration'
+import {gatewaySetup} from './02_gateway'
 
 const {VesperUSD, VesperUSDTreasury} = ContractAliases
 
@@ -9,11 +10,16 @@ const {VesperUSD, VesperUSDTreasury} = ContractAliases
  * Migrate USDv collateral to a new Treasury that mirrors the live one
  *
  * Opt-in with MIGRATE_TREASURY=true: deploys the compiled Treasury and stages a Safe batch that copies the live
- * collateral config, settings and role holders onto it, then calls updateTreasury and migrate. Execute the batch as
- * one Safe transaction, then re-run the deploy to verify the copy. See docs/TREASURY_MIGRATION.md.
+ * collateral config, settings and role holders onto it, then calls updateTreasury and migrate, and ends with the
+ * Gateway upgrade. Execute the batch as one Safe transaction, then re-run the deploy to verify the copy. See
+ * docs/TREASURY_MIGRATION.md.
  */
 const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
-  await migrateTreasuryIfRequested(hre, {peggedTokenAlias: VesperUSD, treasuryAlias: VesperUSDTreasury})
+  await migrateTreasuryIfRequested(hre, {
+    peggedTokenAlias: VesperUSD,
+    treasuryAlias: VesperUSDTreasury,
+    gateway: gatewaySetup,
+  })
 }
 
 // No `dependencies`: running them would redeploy drifted contracts; it reads the artifacts.
