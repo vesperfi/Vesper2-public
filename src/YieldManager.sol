@@ -22,7 +22,7 @@ contract YieldManager is ReentrancyGuardTransient {
                         STATE VARIABLES
     /////////////////////////////////////////////////////////////*/
 
-    string public constant VERSION = "1.0.0";
+    string public constant VERSION = "1.1.0";
 
     // Inlined role IDs matching Treasury's definitions to avoid chained external calls
     bytes32 public constant DEFAULT_ADMIN_ROLE = 0x00;
