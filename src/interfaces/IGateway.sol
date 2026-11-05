@@ -9,9 +9,6 @@ interface IGateway {
     /// @param account_ Address to whitelist
     function addToInstantRedeemWhitelist(address account_) external;
 
-    /// @notice Deprecated. Always 0: unbacked issuance was removed, so all supply is backed.
-    function amoSupply() external pure returns (uint256);
-
     /// @notice Cancels redeem request and returns locked peggedToken to user
     function cancelRedeemRequest() external;
 

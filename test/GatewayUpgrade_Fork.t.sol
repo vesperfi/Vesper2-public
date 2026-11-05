@@ -14,7 +14,9 @@ import {ITreasury} from "../src/interfaces/ITreasury.sol";
  * @notice The Gateway is upgraded in place, so the AMO removal must leave every other field of the
  *         ERC-7201 namespaced struct exactly where it was. The two AMO slots are kept as
  *         deprecated placeholders for that reason; this test is what proves it, by snapshotting
- *         the live state through the proxy, upgrading, and comparing.
+ *         the live state through the proxy, upgrading, and comparing. The `amoSupply()` shim is
+ *         gone too, which the live 1.0 Treasury and YieldManager still call: the last two tests
+ *         pin that the upgrade must ship with the Treasury migration and a YieldManager redeploy.
  */
 contract GatewayUpgradeForkTest is Test {
     // VesperUSD (USDv)
@@ -63,7 +65,7 @@ contract GatewayUpgradeForkTest is Test {
     function test_upgrade_removesAmoSelectors() public {
         _upgrade(USD_GATEWAY, USD_PROXY_ADMIN);
 
-        string[3] memory removed = ["amoMintLimit()", "maxAmoMint()", "UMM_ROLE()"];
+        string[4] memory removed = ["amoMintLimit()", "maxAmoMint()", "UMM_ROLE()", "amoSupply()"];
         for (uint256 i; i < removed.length; ++i) {
             (bool success,) = USD_GATEWAY.staticcall(abi.encodeWithSignature(removed[i]));
             assertFalse(success, string.concat(removed[i], " should no longer exist"));
@@ -71,55 +73,33 @@ contract GatewayUpgradeForkTest is Test {
     }
 
     /**
-     * @dev `amoSupply()` is deliberately NOT removed. The live Treasury and YieldManager are not
-     *      upgradeable and both call it to compute backed supply, so deleting it would brick
-     *      `Treasury.harvest` and `YieldManager.harvestable` on both stacks. It must survive the
-     *      upgrade and answer 0.
+     * @dev The live, non-upgradeable YieldManager reaches `gateway().amoSupply()` inside `harvestable()`, which
+     *      the upgraded Gateway no longer serves. The rollout redeploys it without that call, so this pins the
+     *      dependency: the Gateway upgrade on its own breaks the view on both stacks.
      */
-    function test_upgrade_keepsAmoSupplyShim() public {
-        _upgrade(USD_GATEWAY, USD_PROXY_ADMIN);
-        _upgrade(ETH_GATEWAY, ETH_PROXY_ADMIN);
-
-        for (uint256 i; i < 2; ++i) {
-            address gateway = i == 0 ? USD_GATEWAY : ETH_GATEWAY;
-            (bool success, bytes memory ret) = gateway.staticcall(abi.encodeWithSignature("amoSupply()"));
-            assertTrue(success, "amoSupply() must still answer");
-            assertEq(abi.decode(ret, (uint256)), 0, "amoSupply() must be 0");
-        }
-    }
-
-    /**
-     * @dev The point of the shim: the already-deployed, non-upgradeable YieldManager reaches
-     *      `gateway().amoSupply()` inside `harvestable()`. If the upgraded Gateway stopped serving
-     *      that selector this reverts, which is the exact failure the shim exists to prevent.
-     */
-    function test_upgrade_liveYieldManagerStillReadsHarvestable() public {
+    function test_upgrade_breaksLiveYieldManagerHarvestable() public {
         for (uint256 i; i < 2; ++i) {
             address gateway = i == 0 ? USD_GATEWAY : ETH_GATEWAY;
             address proxyAdmin = i == 0 ? USD_PROXY_ADMIN : ETH_PROXY_ADMIN;
             address yieldManager = i == 0 ? USD_YIELD_MANAGER : ETH_YIELD_MANAGER;
 
-            (bool okBefore, bytes memory before) = yieldManager.staticcall(abi.encodeWithSignature("harvestable()"));
+            (bool okBefore,) = yieldManager.staticcall(abi.encodeWithSignature("harvestable()"));
             assertTrue(okBefore, "harvestable() should work before the upgrade");
 
             _upgrade(gateway, proxyAdmin);
 
-            (bool okAfter, bytes memory afterRet) = yieldManager.staticcall(abi.encodeWithSignature("harvestable()"));
-            assertTrue(okAfter, "harvestable() must still work after the upgrade");
-            assertEq(
-                abi.decode(afterRet, (uint256)),
-                abi.decode(before, (uint256)),
-                "harvestable() must not move: amoSupply was already 0"
-            );
+            (bool okAfter,) = yieldManager.staticcall(abi.encodeWithSignature("harvestable()"));
+            assertFalse(okAfter, "harvestable() must revert until the YieldManager is redeployed");
         }
     }
 
     /**
-     * @dev Same argument for the Treasury: `harvest` reaches `_excessTokens`, which calls
-     *      `IGateway(...).amoSupply()`. Probed through the KEEPER-gated entry point so the real
-     *      call path is exercised, not a view that happens to touch the same code.
+     * @dev Same dependency on the live Treasury: its `_excessTokens` calls `IGateway(...).amoSupply()`, so a
+     *      Gateway upgrade before the Treasury migration bricks `harvest`. That is why the upgrade rides the
+     *      migration batch; the migrated path is covered by test/fork/Upgrade.fork.t.sol. Probed through the
+     *      UMM-gated entry point so the real call path is exercised.
      */
-    function test_upgrade_liveTreasuryHarvestStillReachable() public {
+    function test_upgrade_beforeMigration_bricksLiveTreasuryHarvest() public {
         Gateway gateway = Gateway(USD_GATEWAY);
         ITreasury treasury = ITreasury(gateway.treasury());
         address token = treasury.whitelistedTokens()[0];
@@ -128,6 +108,7 @@ contract GatewayUpgradeForkTest is Test {
 
         // `harvest` is UMM_ROLE, which only the YieldManager holds
         vm.prank(USD_YIELD_MANAGER);
+        vm.expectRevert();
         Treasury(address(treasury)).harvest(token, USD_YIELD_MANAGER);
     }
 

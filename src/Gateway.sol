@@ -318,15 +318,6 @@ contract Gateway is IGateway, Initializable, ReentrancyGuardTransient {
         return _getGatewayStorage().peggedToken;
     }
 
-    /**
-     * @notice Deprecated. Always returns 0: unbacked issuance was removed, so the entire supply is
-     *  backed by collateral.
-     * @return Always 0.
-     */
-    function amoSupply() external pure returns (uint256) {
-        return 0;
-    }
-
     /// @notice Get all whitelisted addresses
     /// @return Array of whitelisted addresses
     function getInstantRedeemWhitelist() external view returns (address[] memory) {

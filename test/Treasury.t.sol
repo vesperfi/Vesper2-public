@@ -50,8 +50,6 @@ contract TreasuryTest is Test {
         treasury.grantRole(treasury.KEEPER_ROLE(), address(this));
         treasury.grantRole(treasury.MAINTAINER_ROLE(), address(this));
         VesperUSD.updateGateway(gateway);
-        // Mock the amoSupply() call to return 0
-        vm.mockCall(gateway, abi.encodeWithSignature("amoSupply()"), abi.encode(0));
 
         token = new MockERC20();
         mockVault = new MockYieldVault(address(token));
