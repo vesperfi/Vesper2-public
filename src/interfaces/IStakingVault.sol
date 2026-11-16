@@ -152,8 +152,9 @@ interface IStakingVault is IERC4626 {
     /// @param fee_ The new withdraw fee in basis points
     function updateWithdrawFee(uint256 fee_) external;
 
-    /// @notice Update the yield distributor address
-    /// @param distributor_ The new yield distributor address
+    /// @notice Set the yield distributor address, once
+    /// @dev Reverts if a distributor is already set or `distributor_` is zero
+    /// @param distributor_ The yield distributor address
     function updateYieldDistributor(address distributor_) external;
 
     /// @notice Get the vault rewards contract address

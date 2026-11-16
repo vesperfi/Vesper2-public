@@ -67,6 +67,7 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     error CooldownEnabled();
     error NoFeeApplicable();
     error WithdrawFeeNotSet();
+    error YieldDistributorAlreadySet();
     error CooldownNotMatured(uint256 requestId, uint256 claimableAt);
     error InvalidCooldownDuration(uint256 duration, uint256 minDuration, uint256 maxDuration);
     error InvalidRequestId(uint256 requestId);
@@ -271,12 +272,15 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
         $.withdrawFee = fee_;
     }
 
-    /// @notice Update the yield distributor address
-    /// @dev Can be set to address(0) to disable yield distribution
-    /// @param distributor_ The new yield distributor address
+    /// @notice Set the yield distributor address, once
+    /// @dev Wires the vault to its distributor at deploy: each needs the other's address. A faulty distributor is fixed
+    ///      by upgrading it behind its proxy.
+    /// @param distributor_ The yield distributor address
     function updateYieldDistributor(address distributor_) external onlyOwner {
+        if (distributor_ == address(0)) revert ZeroAddress();
         StakingVaultStorage storage $ = _getStakingVaultStorage();
-        emit YieldDistributorUpdated($.yieldDistributor, distributor_);
+        if ($.yieldDistributor != address(0)) revert YieldDistributorAlreadySet();
+        emit YieldDistributorUpdated(address(0), distributor_);
         $.yieldDistributor = distributor_;
     }
 
