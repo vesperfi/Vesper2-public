@@ -165,10 +165,10 @@ interface IStakingVault is IERC4626 {
     function withdrawFee() external view returns (uint256);
 
     /// @notice Withdraw assets paying the withdraw fee to bypass cooldown
-    /// @param assets_ The gross assets to withdraw (receiver gets `assets_ - fee`)
-    /// @param receiver_ The address to receive the (net) assets
+    /// @param assets_ The net assets to withdraw (receiver gets exactly `assets_`)
+    /// @param receiver_ The address to receive the assets
     /// @param owner_ The owner of the shares
-    /// @return shares The amount of vault shares burned
+    /// @return shares The amount of vault shares burned, covering the gross amount (`assets_` plus the fee)
     function withdrawWithFee(uint256 assets_, address receiver_, address owner_) external returns (uint256 shares);
 
     /// @notice Get the yield distributor address
