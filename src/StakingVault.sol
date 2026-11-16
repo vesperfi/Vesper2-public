@@ -473,6 +473,7 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     /// @dev Explicit fee path — always charges the fee. Reverts NoFeeApplicable()
     ///      if the owner could already redeem for free (whitelisted or cooldown
     ///      disabled). Reverts WithdrawFeeNotSet() if the bypass is not configured.
+    ///      Emits `Withdraw` with the gross assets leaving the vault and `WithdrawFeeCharged` with the fee.
     /// @param shares_ The amount of vault shares to redeem
     /// @param receiver_ The address to receive the assets
     /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
@@ -522,6 +523,7 @@ contract StakingVault is IStakingVault, ERC4626Upgradeable, Ownable2StepUpgradea
     ///      the difference goes to the fee collector in the underlying asset.
     ///      Reverts NoFeeApplicable() if the owner could already withdraw for
     ///      free, or WithdrawFeeNotSet() if the bypass is not configured.
+    ///      Emits `Withdraw` with the gross assets leaving the vault and `WithdrawFeeCharged` with the fee.
     /// @param assets_ The exact net assets to deliver to the receiver
     /// @param receiver_ The address to receive the assets
     /// @param owner_ The owner of the shares (requires allowance if not msg.sender)
