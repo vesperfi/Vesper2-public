@@ -35,6 +35,21 @@ export const deploySanctionsList = async (
 
   const oracle = Address.REDSTONE_SANCTIONS_ORACLE
   if (!oracle) throw Error('REDSTONE_SANCTIONS_ORACLE is not configured for this network in deploy/config.ts')
+  // A wrong oracle makes every sanctions check revert, stopping deposits, redemptions and vault exits. An address
+  // without code answers empty instead of reverting, so only a 32-byte answer passes
+  const probe = new hre.ethers.utils.Interface(['function isSanctioned(address) view returns (bool)'])
+  let answer = '0x'
+  try {
+    answer = await hre.ethers.provider.call({
+      to: oracle,
+      data: probe.encodeFunctionData('isSanctioned', [hre.ethers.constants.AddressZero]),
+    })
+  } catch {
+    // A revert is reported below like any other bad answer
+  }
+  if (hre.ethers.utils.hexDataLength(answer) !== 32) {
+    throw Error(`REDSTONE_SANCTIONS_ORACLE ${oracle} does not answer isSanctioned(address) on this network`)
+  }
 
   const {address: peggedToken} = await get(peggedTokenAlias)
   const {address: list} = await deployNonUpgradeable(hre, NonUpgradableContracts[listAlias], [peggedToken, oracle])
