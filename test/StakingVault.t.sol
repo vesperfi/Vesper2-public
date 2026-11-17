@@ -834,12 +834,41 @@ contract StakingVaultTest is Test {
     //////////////////////////////////////////////////////////////*/
 
     function test_updateYieldDistributor() public {
-        address newDistributor = makeAddr("newDistributor");
+        StakingVault _fresh = StakingVault(
+            address(
+                new ERC1967Proxy(
+                    address(new StakingVault()),
+                    abi.encodeCall(StakingVault.initialize, (address(vusd), "Staked VesperUSD", "sVesperUSD", owner))
+                )
+            )
+        );
+        address _distributor = makeAddr("distributor");
 
         vm.prank(owner);
-        vault.updateYieldDistributor(newDistributor);
+        _fresh.updateYieldDistributor(_distributor);
 
-        assertEq(vault.yieldDistributor(), newDistributor);
+        assertEq(_fresh.yieldDistributor(), _distributor);
+    }
+
+    function test_updateYieldDistributor_revertIfAlreadySet() public {
+        vm.prank(owner);
+        vm.expectRevert(StakingVault.YieldDistributorAlreadySet.selector);
+        vault.updateYieldDistributor(makeAddr("newDistributor"));
+        assertEq(vault.yieldDistributor(), address(yieldDistributor));
+    }
+
+    function test_updateYieldDistributor_revertIfZero() public {
+        StakingVault _fresh = StakingVault(
+            address(
+                new ERC1967Proxy(
+                    address(new StakingVault()),
+                    abi.encodeCall(StakingVault.initialize, (address(vusd), "Staked VesperUSD", "sVesperUSD", owner))
+                )
+            )
+        );
+        vm.prank(owner);
+        vm.expectRevert(StakingVault.ZeroAddress.selector);
+        _fresh.updateYieldDistributor(address(0));
     }
 
     function test_updateCooldownDuration() public {

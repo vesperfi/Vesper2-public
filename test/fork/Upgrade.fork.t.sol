@@ -918,11 +918,15 @@ contract UpgradedForkTest is VesperFlowsForkTest {
         s_.distributor.revokeRole(_distributorRole, live_);
         vm.stopPrank();
 
+        // The live excess depends on when the keeper last harvested, so add yield of our own to harvest
+        address _collateral = _activeTokens(s_)[0];
+        address _treasury = address(s_.treasury);
+        deal(_collateral, _treasury, IERC20(_collateral).balanceOf(_treasury) + _amount(s_, _collateral));
+
         uint256 _harvestable = _new.harvestable();
         assertGt(_harvestable, 0, "no yield to harvest");
         uint256 _supplyBefore = s_.token.totalSupply();
 
-        address _collateral = _activeTokens(s_)[0];
         vm.prank(DEPLOYER);
         uint256 _distributed = _new.harvestAndDistribute(_collateral, 0);
 
